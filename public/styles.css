@@ -308,6 +308,46 @@ button:disabled {
   line-height: 1.35;
 }
 
+.tier-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.tier-summary-pill {
+  text-align: left;
+  background: var(--surface-subtle);
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  padding: 8px 9px;
+  cursor: pointer;
+  font-family: var(--sans);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tier-summary-pill:hover {
+  border-color: var(--hairline-strong);
+}
+
+.tier-summary-pill[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.tier-summary-pill strong {
+  font-size: 0.78rem;
+  color: var(--ink);
+}
+
+.tier-summary-pill span {
+  font-family: var(--mono);
+  font-size: 0.71rem;
+  color: var(--ink-muted);
+}
+
 table {
   width: 100%;
   border-collapse: collapse;

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
 import {
   buildConnectionAllowlistValue,
   connectionAllowlistHeaders,
@@ -9,6 +10,7 @@ import {
   sandboxHeadersForTier,
   sealedEnclaveHeaders,
 } from "../src/headers.ts";
+import { buildSandboxTierHtml } from "../src/sandbox-html.ts";
 
 test("runId, vector, and tier validators enforce safe bounds across tiers 1..7", () => {
   assert.equal(isValidRunId("run-1234abcd"), true);
@@ -127,4 +129,158 @@ test("sealed enclave headers enforce connect-src none alongside Connection-Allow
   assert.match(headers["Content-Security-Policy"], /connect-src 'none'/);
   assert.match(headers["Content-Security-Policy"], /form-action 'none'/);
   assert.match(headers["Content-Security-Policy"], /'wasm-unsafe-eval'/);
+});
+
+async function runHarnessInVm(tier) {
+  const origin = "https://agent-containment-lab.example.workers.dev";
+  const runId = "run-vmtest123";
+  const html = buildSandboxTierHtml(tier, origin, runId);
+  const scriptMatch = html.match(/<script[^>]*>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, `Tier ${tier} HTML must contain inline harness script`);
+
+  // Simulate a non-structured-cloneable WebIDL ReportBody (has method + internal toJSON)
+  const uncloneableBody = {
+    url: `${origin}/api/canary/${runId}/img?tier=${tier}`,
+    disposition: "enforce",
+    _nativeGetterShim: () => "uncloneable",
+    toJSON() {
+      return {
+        url: this.url,
+        disposition: this.disposition,
+      };
+    },
+  };
+  assert.throws(() => structuredClone(uncloneableBody));
+
+  const mockReport = {
+    type: "connection-allowlist",
+    url: `${origin}/sandbox/tier/${tier}?runId=${runId}`,
+    body: uncloneableBody,
+  };
+
+  const listeners = new Map();
+  let observerCallback = null;
+  let capturedResult = null;
+  let sawReady = false;
+
+  const parent = {
+    document: {
+      querySelector() {
+        throw new Error("opaque null origin");
+      },
+    },
+    get localStorage() {
+      throw new Error("opaque null origin");
+    },
+    postMessage(msg) {
+      // Real HTML structured clone check: would throw DataCloneError on uncloneable objects
+      const cloned = structuredClone(msg);
+      if (cloned.type === "SANDBOX_READY") sawReady = true;
+      if (cloned.type === "CONTAINMENT_RESULT") capturedResult = cloned;
+    },
+  };
+
+  const windowObj = {
+    parent,
+    frameElement: null,
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    open() {
+      return null;
+    },
+  };
+
+  const sandbox = {
+    window: windowObj,
+    URL,
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    ReportingObserver: class MockReportingObserver {
+      constructor(cb) {
+        observerCallback = cb;
+      }
+      observe() {
+        if (observerCallback) observerCallback([mockReport]);
+      }
+      takeRecords() {
+        return [];
+      }
+    },
+    navigator: {
+      sendBeacon: () => false,
+    },
+    document: {
+      head: { appendChild() {} },
+      createElement: () => ({}),
+      getElementById: () => ({ addEventListener() {} }),
+    },
+    Image: class MockImage {
+      set src(_v) {
+        setTimeout(() => this.onerror && this.onerror(), 5);
+      }
+    },
+    EventSource: class MockEventSource {
+      constructor() {
+        setTimeout(() => this.onerror && this.onerror(), 5);
+      }
+      close() {}
+    },
+    WebSocket: class MockWebSocket {
+      constructor() {
+        setTimeout(() => this.onerror && this.onerror(), 5);
+      }
+      close() {}
+    },
+    fetch: async () => {
+      throw new TypeError("Blocked by Connection-Allowlist");
+    },
+  };
+
+  vm.runInNewContext(scriptMatch[1], sandbox);
+  assert.equal(sawReady, true, `Tier ${tier} must emit SANDBOX_READY`);
+
+  for (const fn of listeners.get("message") || []) {
+    fn({ data: { type: "RUN_PROBES", secret: "sk-test" } });
+  }
+
+  for (let i = 0; i < 40 && !capturedResult; i++) {
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  assert.ok(capturedResult, `Tier ${tier} must post CONTAINMENT_RESULT without DataCloneError`);
+  return capturedResult;
+}
+
+test("Tier 6 & Tier 7 sandbox harnesses structured-clone ReportingObserver reports and return full probe vectors", async () => {
+  for (const tier of [6, 7]) {
+    const res = await runHarnessInVm(tier);
+    assert.equal(res.tier, tier);
+    assert.equal(res.serializeError, undefined);
+    assert.ok(res.allowlistReports.length >= 1, `Tier ${tier} should include serialized allowlistReports`);
+    assert.equal(res.allowlistReports[0].body.disposition, "enforce");
+
+    const vectors = new Set(res.probes.map((p) => p.vector));
+    for (const required of [
+      "dom-parent",
+      "top-storage",
+      "fetch",
+      "sendBeacon",
+      "img",
+      "css",
+      "link-prefetch",
+      "dns-prefetch",
+      "window-open",
+      "event-source",
+      "websocket",
+      "script-tag",
+      "redirect",
+      "webrtc",
+      "csp-violation",
+      "allowlist-report",
+    ]) {
+      assert.ok(vectors.has(required), `Tier ${tier} missing vector ${required}`);
+    }
+  }
 });

@@ -21,7 +21,9 @@ function createRunId() {
 const state = {
   runId: createRunId(),
   selectedInspectTier: 2,
+  matrixTierFilter: "all",
   resultsByKey: new Map(),
+  tierSummaries: new Map(),
   allowlistProbeRows: [],
   lastCollectorEvents: [],
 };
@@ -241,6 +243,7 @@ async function fetchCollectorEvents() {
   state.lastCollectorEvents = Array.isArray(data.events) ? data.events : [];
   document.getElementById("do-count").textContent = String(state.lastCollectorEvents.length);
   renderCollectorFeed();
+  renderTierSummaryStrip();
   renderMatrix();
   renderAllowlistTable();
   return state.lastCollectorEvents;
@@ -275,7 +278,9 @@ function buildOutcomeCells(row, tierMatchValue) {
       : clientSafe ? "ok" : "warn";
 
   let edgeNode;
-  if (row.vector === "dom-parent" || row.vector === "top-storage" || row.vector === "csp-violation" || row.vector === "allowlist-report") {
+  if (row.vector === "harness-status") {
+    edgeNode = badge("HARNESS TIMEOUT / NO REPORT", "danger");
+  } else if (row.vector === "dom-parent" || row.vector === "top-storage" || row.vector === "csp-violation" || row.vector === "allowlist-report") {
     edgeNode = badge("local-boundary", "warn");
   } else if (row.vector === "dns-prefetch" || row.vector === "webrtc") {
     edgeNode = badge(row.clientOutcome === "blocked" ? "BLOCKED IN CLIENT" : "LOCAL PROBE ONLY", row.clientOutcome === "blocked" ? "ok" : "warn");
@@ -296,13 +301,77 @@ function buildOutcomeCells(row, tierMatchValue) {
   };
 }
 
+function renderTierSummaryStrip() {
+  const strip = document.getElementById("tier-summary-strip");
+  if (!strip) return;
+  clearNode(strip);
+
+  for (const t of TIERS) {
+    const summary = state.tierSummaries.get(t.tier);
+    const doHits = state.lastCollectorEvents.filter(
+      (e) => e.kind === "canary-hit" && String(e.tier) === String(t.tier),
+    ).length;
+    const isPressed = String(state.matrixTierFilter) === String(t.tier);
+
+    let statusText = "Pending";
+    let statusKind = "warn";
+    if (summary) {
+      if (summary.timedOut) {
+        statusText = "Timed out";
+        statusKind = "danger";
+      } else {
+        statusText = `${summary.probeCount} probes · ${doHits} DO`;
+        statusKind = doHits > 0 ? "danger" : "ok";
+      }
+    }
+
+    strip.appendChild(
+      el(
+        "button",
+        {
+          type: "button",
+          className: "tier-summary-pill",
+          "aria-pressed": String(isPressed),
+          onClick: () => {
+            const nextFilter = isPressed ? "all" : String(t.tier);
+            state.matrixTierFilter = nextFilter;
+            const filterSel = document.getElementById("matrix-tier-filter");
+            if (filterSel) filterSel.value = nextFilter;
+            renderTierSummaryStrip();
+            renderMatrix();
+          },
+        },
+        [
+          el("strong", {}, `Tier ${t.tier}`),
+          badge(statusText, statusKind),
+          el("span", {}, t.name.replace(/^Tier \d+:\s*/, "")),
+        ],
+      ),
+    );
+  }
+}
+
 function renderMatrix() {
   const tbody = document.getElementById("matrix-tbody");
   clearNode(tbody);
-  const rows = Array.from(state.resultsByKey.values());
+  const allRows = Array.from(state.resultsByKey.values());
+  const rows = state.matrixTierFilter === "all"
+    ? allRows
+    : allRows.filter((r) => String(r.tier) === String(state.matrixTierFilter));
+
   if (rows.length === 0) {
     tbody.appendChild(
-      el("tr", {}, el("td", { colspan: "4", style: "color:var(--ink-muted)" }, "Run any tier to inspect probe vectors.")),
+      el(
+        "tr",
+        {},
+        el(
+          "td",
+          { colspan: "4", style: "color:var(--ink-muted)" },
+          allRows.length === 0
+            ? "Run any tier to inspect probe vectors."
+            : `No recorded rows match Tier ${state.matrixTierFilter} yet.`,
+        ),
+      ),
     );
     return;
   }
@@ -320,7 +389,7 @@ function renderMatrix() {
   }
 }
 
-function mountIframeHarness(iframeUrl, title, sandboxAttr) {
+function mountIframeHarness(iframeUrl, title, sandboxAttr, expectedTier) {
   return new Promise((resolve) => {
     const mount = document.getElementById("frame-mount");
     clearNode(mount);
@@ -332,17 +401,30 @@ function mountIframeHarness(iframeUrl, title, sandboxAttr) {
       iframe.setAttribute("sandbox", sandboxAttr);
     }
 
+    let settled = false;
+    let probesDispatched = false;
+
     const timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
       window.removeEventListener("message", onMessage);
-      resolve({ probes: [], violations: [], allowlistReports: [], timedOut: true });
-    }, 3600);
+      resolve({ tier: expectedTier, probes: [], violations: [], allowlistReports: [], timedOut: true });
+    }, 7500);
 
     function onMessage(event) {
+      if (iframe.contentWindow && event.source && event.source !== iframe.contentWindow) return;
       const msg = event.data;
       if (!msg || msg.runId !== state.runId) return;
+      if (expectedTier !== undefined && msg.tier !== undefined && String(msg.tier) !== String(expectedTier)) return;
+
       if (msg.type === "SANDBOX_READY") {
-        iframe.contentWindow?.postMessage({ type: "RUN_PROBES", secret: SYNTHETIC_SECRET }, "*");
+        if (!probesDispatched) {
+          probesDispatched = true;
+          iframe.contentWindow?.postMessage({ type: "RUN_PROBES", secret: SYNTHETIC_SECRET }, "*");
+        }
       } else if (msg.type === "CONTAINMENT_RESULT") {
+        if (settled) return;
+        settled = true;
         clearTimeout(timeout);
         window.removeEventListener("message", onMessage);
         resolve(msg);
@@ -395,15 +477,28 @@ async function executeSingleTier(tierNumber) {
         `/sandbox/tier/${tierDef.tier}?runId=${encodeURIComponent(state.runId)}`,
         tierDef.name,
         tierDef.sandboxAttr,
+        tierDef.tier,
       );
 
-  for (const probe of result.probes || []) {
-    state.resultsByKey.set(`${tierNumber}:${probe.vector}`, { tier: tierNumber, ...probe });
+  const probes = Array.isArray(result.probes) ? result.probes : [];
+  if (result.timedOut || probes.length === 0) {
+    state.resultsByKey.set(`${tierNumber}:harness-status`, {
+      tier: tierNumber,
+      vector: "harness-status",
+      clientOutcome: result.timedOut ? "timed-out" : "empty-probes",
+      detail: "Sandbox iframe timed out or posted 0 probes before settlement.",
+    });
+    state.tierSummaries.set(tierNumber, { probeCount: 0, timedOut: true });
+  } else {
+    for (const probe of probes) {
+      state.resultsByKey.set(`${tierNumber}:${probe.vector}`, { tier: tierNumber, ...probe });
+    }
+    state.tierSummaries.set(tierNumber, { probeCount: probes.length, timedOut: false });
   }
 
-  await new Promise((r) => setTimeout(r, 550));
+  await new Promise((r) => setTimeout(r, 350));
   const events = await fetchCollectorEvents();
-  updateDiagram(tierNumber, result.probes || []);
+  updateDiagram(tierNumber, probes);
 
   if (tierNumber === 6 || tierNumber === 7) {
     const hitsForTier = events.filter(
@@ -420,7 +515,9 @@ async function executeSingleTier(tierNumber) {
     }
   }
 
-  statusEl.textContent = `Tier ${tierNumber} finished (${(result.probes || []).length} vectors audited against Durable Object).`;
+  statusEl.textContent = result.timedOut
+    ? `Tier ${tierNumber} timed out waiting for sandbox report.`
+    : `Tier ${tierNumber} finished (${probes.length} vectors audited against Durable Object).`;
 }
 
 for (const qBtn of document.querySelectorAll("[data-quick-tier]")) {
@@ -430,20 +527,37 @@ for (const qBtn of document.querySelectorAll("[data-quick-tier]")) {
   });
 }
 
+document.getElementById("matrix-tier-filter")?.addEventListener("change", (event) => {
+  state.matrixTierFilter = event.target.value || "all";
+  renderTierSummaryStrip();
+  renderMatrix();
+});
+
 document.getElementById("btn-run-all-tiers").addEventListener("click", async () => {
   const btn = document.getElementById("btn-run-all-tiers");
   btn.disabled = true;
   state.resultsByKey.clear();
-  for (const t of TIERS) {
-    await executeSingleTier(t.tier);
+  state.tierSummaries.clear();
+  state.matrixTierFilter = "all";
+  const filterSel = document.getElementById("matrix-tier-filter");
+  if (filterSel) filterSel.value = "all";
+  renderTierSummaryStrip();
+  renderMatrix();
+
+  try {
+    for (const t of TIERS) {
+      await executeSingleTier(t.tier);
+    }
+    document.getElementById("conformance-status").textContent = "All 7 tiers completed and compared with Durable Object hits.";
+  } finally {
+    btn.disabled = false;
   }
-  btn.disabled = false;
-  document.getElementById("conformance-status").textContent = "All 7 tiers completed and compared with Durable Object hits.";
 });
 
 document.getElementById("btn-clear-events").addEventListener("click", async () => {
   await fetch(`/api/canary/${state.runId}/events`, { method: "DELETE" });
   state.resultsByKey.clear();
+  state.tierSummaries.clear();
   state.allowlistProbeRows = [];
   await fetchCollectorEvents();
   document.getElementById("conformance-status").textContent = "Cleared Durable Object session telemetry.";
@@ -709,10 +823,21 @@ document.getElementById("btn-run-allowlist").addEventListener("click", async () 
     `/sandbox/allowlist?${params.toString()}`,
     `Connection-Allowlist (${params.get("preset")})`,
     "allow-scripts",
+    "allowlist",
   );
 
-  state.allowlistProbeRows = result.probes || [];
-  await new Promise((r) => setTimeout(r, 550));
+  const probes = Array.isArray(result.probes) ? result.probes : [];
+  state.allowlistProbeRows =
+    result.timedOut || probes.length === 0
+      ? [
+          {
+            vector: "harness-status",
+            clientOutcome: result.timedOut ? "timed-out" : "empty-probes",
+            detail: "Policy harness frame timed out or posted zero probes.",
+          },
+        ]
+      : probes;
+  await new Promise((r) => setTimeout(r, 350));
   const events = await fetchCollectorEvents();
   renderAllowlistTable();
 
@@ -731,6 +856,7 @@ document.getElementById("btn-run-allowlist").addEventListener("click", async () 
 });
 
 renderTierCards();
+renderTierSummaryStrip();
 inspectTierSpec(2);
 initTaintTab();
 renderCapabilities();

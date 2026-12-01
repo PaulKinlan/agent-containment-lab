@@ -122,8 +122,28 @@
 
             <div class="tier-strip" id="tier-cards"></div>
 
-            <h3>Probe Results Matrix</h3>
-            <p class="lead">Left column = client JS observation; Right column = whether an HTTP/WS request arrived at the Cloudflare Durable Object.</p>
+            <div class="controls" style="justify-content:space-between;margin-top:4px">
+              <div>
+                <h3 style="margin-bottom:2px">7-Tier Run Summary &amp; Probe Matrix</h3>
+                <p class="lead" style="margin:0">Click any tier pill to filter rows. Left column = client JS observation; Right column = whether HTTP/WS traffic arrived at the Durable Object.</p>
+              </div>
+              <label style="font-size:0.82rem;color:var(--ink-muted)">
+                Filter rows:
+                <select id="matrix-tier-filter" aria-label="Filter matrix by tier">
+                  <option value="all">All Tiers (1–7)</option>
+                  <option value="1">Tier 1: Unrestricted</option>
+                  <option value="2">Tier 2: Collapsed</option>
+                  <option value="3">Tier 3: Opaque Frame</option>
+                  <option value="4">Tier 4: Opaque + CSP</option>
+                  <option value="5">Tier 5: Locked Worker</option>
+                  <option value="6">Tier 6: Allowlist ()</option>
+                  <option value="7">Tier 7: Scoped Allowlist</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="tier-summary-strip" id="tier-summary-strip" aria-label="Per-tier summary status"></div>
+
             <div style="overflow:auto">
               <table>
                 <thead>
