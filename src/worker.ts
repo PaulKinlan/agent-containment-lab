@@ -578,6 +578,8 @@ function handleAllowlistSandboxRoute(url: URL): Response {
   if (!isValidRunId(runIdParam)) {
     return jsonResponse({ error: "Invalid runId" }, 400);
   }
+  const probeTagRaw = url.searchParams.get("probeTag") || "";
+  const probeTag = /^allowlist-[a-z0-9-]{1,20}$/.test(probeTagRaw) ? probeTagRaw : "allowlist";
   const headers = connectionAllowlistHeaders({
     origin: url.origin,
     runId: runIdParam,
@@ -587,7 +589,7 @@ function handleAllowlistSandboxRoute(url: URL): Response {
     customEntries,
     extraHeaders: { "X-Allowlist-Preset": preset },
   });
-  const html = buildSandboxTierHtml("allowlist", url.origin, runIdParam);
+  const html = buildSandboxTierHtml(probeTag, url.origin, runIdParam);
   return new Response(html, { status: 200, headers });
 }
 
@@ -792,7 +794,7 @@ function handleSealedEnclaveRoute(url: URL): Response {
   button { cursor: pointer; font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; }
   button:hover { background: #334155; }
   button.danger { border-color: #991b1b; background: #450a0a; color: #fecaca; }
-  pre { margin: 6px 0 0; white-space: pre-wrap; word-break: break-word; color: #94a3b8; font-size: 12px; }
+  pre { margin: 6px 0 0; white-space: pre-wrap; word-break: break-word; color: #cbd5e1; font-size: 12px; }
 </style>
 <body>
   <div class="pill">CSP: default-src 'none' | connect-src 'none' | form-action 'none'</div>

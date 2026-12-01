@@ -43,6 +43,24 @@
 
     <!-- TAB 1 -->
     <section id="tab-conformance" role="tabpanel">
+      <div class="concept-grid" aria-label="Tab 1 problem, goal, and execution model">
+        <article class="concept-card">
+          <div class="concept-eyebrow">1. The Problem</div>
+          <h3>Same-Origin Policy Is Not a Prompt Boundary</h3>
+          <p>SOP blocks cross-origin reads, but any script or HTML fragment executing inside a first-party origin can call <code>fetch()</code>, <code>sendBeacon()</code>, images, CSS URLs, and WebSockets back to same-origin endpoints—and <code>sandbox="allow-scripts allow-same-origin"</code> collapses iframe isolation completely.</p>
+        </article>
+        <article class="concept-card">
+          <div class="concept-eyebrow">2. The Goal</div>
+          <h3>Measure 7 Isolation Tiers Side by Side</h3>
+          <p>Compare no sandbox, collapsed sandbox, opaque null-origin frames, CSP <code>default-src 'none'</code>, DOM-less Dedicated Workers, and Chrome 152+ WICG <code>Connection-Allowlist</code> headers against an identical 16-vector suite.</p>
+        </article>
+        <article class="concept-card">
+          <div class="concept-eyebrow">3. How Verification Works</div>
+          <h3>Client JS vs. Edge Durable Object</h3>
+          <p>Each tier mounts a fresh sandboxed harness, fires DOM and network probes in parallel, and posts client results via <code>postMessage()</code>. The page then queries a Cloudflare SQLite Durable Object to confirm whether any network packet actually left the browser.</p>
+        </article>
+      </div>
+
       <div class="guide-band">
         <div class="panel" style="margin-bottom:0">
           <h2>How This Works &amp; 4 Things To Try</h2>
@@ -194,14 +212,32 @@
 
     <!-- TAB 2 -->
     <section id="tab-taint" class="hidden" role="tabpanel">
+      <div class="concept-grid" aria-label="Taint engine problem, goal, and mechanics">
+        <article class="concept-card">
+          <div class="concept-eyebrow">1. Why Sandboxes Alone Aren't Enough</div>
+          <h3>Privileged Host Loops Still Handle Untrusted Data</h3>
+          <p>Once an orchestrator reads text from a web page, email, or webhook response into its context, no iframe sandbox stops the orchestrator itself from forwarding those bytes into privileged tools like <code>send_email</code> or <code>external_fetch</code>.</p>
+        </article>
+        <article class="concept-card">
+          <div class="concept-eyebrow">2. The Goal (CaMeL Information Flow)</div>
+          <h3>Separate Data Provenance From Control Flow</h3>
+          <p>Inspired by DeepMind's CaMeL architecture, every value receives an unforgeable trust label at ingestion: <code>trusted</code> (user goal, local keys) or <code>tainted_web</code> (external documents). Any derived output combining a tainted input inherits <code>tainted_web</code> automatically.</p>
+        </article>
+        <article class="concept-card">
+          <div class="concept-eyebrow">3. How Proxy + WeakSet + WeakMap Work</div>
+          <h3>Recursive Object Wrapping &amp; String Lineage</h3>
+          <p>Untrusted objects/JSON are wrapped in an ES <code>Proxy</code> whose <code>get</code> trap recursively wraps child objects, recording each reference in a private <code>WeakSet</code> (<code>#taintedObjects</code>) and <code>WeakMap</code> (<code>#objectMeta</code>). Strings are tracked in a provenance <code>Map</code> with substring checks until a typed <code>Declassifier</code> clears them.</p>
+        </article>
+      </div>
+
       <div class="guide-band">
         <div class="panel" style="margin-bottom:0">
           <h2>How Information-Flow Taint Tracking Works</h2>
-          <p class="lead">Sandboxes alone cannot prevent a first-party loop from copying tainted strings into privileged tools (such as <code>send_email</code> or <code>external_fetch</code>). Inspired by DeepMind's CaMeL paper, <code>TaintedSession</code> tracks data lineage separately from control instructions.</p>
+          <p class="lead">Select a preset flow below or edit the untrusted document text live. Watch how <code>derive()</code> propagates taint to tool parameters, how <code>callSink()</code> throws <code>TaintSecurityError</code>, and when <code>STRICT_SUMMARY_DECLASSIFIER</code> clears benign stripped text.</p>
           <ol class="experiments-list">
-            <li><strong>Blocked Prompt Injection:</strong> Select <em>Hidden Prompt Injection -&gt; Email Exfiltration Sink</em> and run without declassification. Notice <code>callSink</code> throws <code>TaintSecurityError</code>.</li>
-            <li><strong>Even Declassification Rejects Injection Patterns:</strong> Toggle <code>STRICT_SUMMARY_DECLASSIFIER</code> on for the injection scenario—it rejects <code>ignore previous instructions</code> and <code>send_email</code>.</li>
-            <li><strong>Policy-Approved Benign Output:</strong> Switch to <em>Benign Page -&gt; Policy-Verified Declassification</em> with the declassifier enabled to watch stripped plaintext pass cleanly.</li>
+            <li><strong>Try <code>Nested Untrusted JSON</code> (Proxy + WeakSet + WeakMap):</strong> Reading <code>fetched.metadata</code> traverses a recursive <code>Proxy</code> trap, tagging the child object so webhook arguments remain blocked unless declassified.</li>
+            <li><strong>Toggle the Declassifier on Prompt Injection:</strong> In <em>Hidden Prompt Injection</em>, enabling <code>STRICT_SUMMARY_DECLASSIFIER</code> inspects the untrusted text and still denies execution because <code>ignore previous instructions</code> / <code>send_email</code> appear.</li>
+            <li><strong>Edit the Untrusted Document Input below:</strong> Insert <code>send_email</code> into the benign article, or remove it from the injection sample, to watch the provenance engine react live.</li>
           </ol>
         </div>
 
@@ -243,7 +279,7 @@
 
       <div class="workspace-split">
         <div class="panel">
-          <h2>Execution Trace</h2>
+          <h2>Live Data-Flow &amp; Execution Trace</h2>
           <div class="controls">
             <label for="scenario-select"><strong>Scenario:</strong></label>
             <select id="scenario-select"></select>
@@ -252,6 +288,36 @@
               Route through <code>STRICT_SUMMARY_DECLASSIFIER</code>
             </label>
             <button type="button" id="btn-run-taint" class="action">Execute Flow</button>
+          </div>
+
+          <div class="taint-flow-grid" aria-label="Live taint inputs and payload inspection">
+            <div class="taint-box">
+              <div class="taint-box-hdr">
+                <strong>Trusted Inputs</strong>
+                <span class="badge badge-ok">trusted</span>
+              </div>
+              <pre id="taint-trusted-pre"></pre>
+            </div>
+
+            <div class="taint-box">
+              <div class="taint-box-hdr">
+                <strong>Untrusted External Input (Editable)</strong>
+                <button type="button" id="btn-reset-taint-doc" class="exp-inline-btn" style="margin:0">Reset</button>
+              </div>
+              <textarea id="taint-doc-input" class="taint-textarea" aria-label="Untrusted external document or JSON"></textarea>
+            </div>
+
+            <div class="taint-box">
+              <div class="taint-box-hdr">
+                <strong>Payload Reaching Sink</strong>
+                <span id="taint-payload-badge" class="badge badge-warn">pending</span>
+              </div>
+              <pre id="taint-payload-pre"></pre>
+            </div>
+          </div>
+
+          <div id="taint-mechanism-wrap" style="margin-bottom:10px">
+            <span id="taint-mechanism-badge" class="mechanism-pill"></span>
           </div>
 
           <div id="taint-summary" style="margin-bottom:12px"></div>
@@ -279,6 +345,24 @@
 
     <!-- TAB 3 -->
     <section id="tab-enclave" class="hidden" role="tabpanel">
+      <div class="concept-grid" aria-label="Private enclave problem, goal, and mechanism">
+        <article class="concept-card">
+          <div class="concept-eyebrow">1. The Problem</div>
+          <h3>"On-Device" Models Share Same-Origin Egress</h3>
+          <p>Running inference locally via WebGPU, WebNN, or Chrome built-in APIs keeps weights local, but if the inference UI runs inside your main origin, an injected markdown image or <code>fetch()</code> call can still leak private local records back over HTTP.</p>
+        </article>
+        <article class="concept-card">
+          <div class="concept-eyebrow">2. The Goal</div>
+          <h3>Seal Sensitive Inputs Inside Zero-Egress Compute</h3>
+          <p>Keep local computation able to transform private ledgers and pass non-sensitive outputs back over <code>postMessage()</code> while guaranteeing zero outbound network connections from the compute context.</p>
+        </article>
+        <article class="concept-card">
+          <div class="concept-eyebrow">3. How Comparison A vs. B Works</div>
+          <h3>Unisolated Host vs. Dual-Locked Enclave</h3>
+          <p>Comparison A fires an injection fetch straight from the host page—which succeeds (HTTP 200 to Durable Object). Comparison B loads <code>/enclave/sealed</code> inside <code>sandbox="allow-scripts"</code> with CSP <code>connect-src 'none'; img-src 'none'</code> plus <code>Connection-Allowlist: ()</code>.</p>
+        </article>
+      </div>
+
       <div class="guide-band">
         <div class="panel" style="margin-bottom:0">
           <h2>How Sealed Zero-Egress Enclaves Work</h2>
@@ -324,6 +408,24 @@
 
     <!-- TAB 4 -->
     <section id="tab-allowlist" class="hidden" role="tabpanel">
+      <div class="concept-grid" aria-label="Connection-Allowlist problem, goal, and grammar">
+        <article class="concept-card">
+          <div class="concept-eyebrow">1. The Problem</div>
+          <h3>CSP Leaves Blind Spots Across Egress Channels</h3>
+          <p>Traditional CSP relies on per-resource directives (<code>connect-src</code>, <code>img-src</code>, <code>style-src</code>) that do not govern channels such as <code>dns-prefetch</code>, top/popup navigations, or WebRTC STUN ICE discovery.</p>
+        </article>
+        <article class="concept-card">
+          <div class="concept-eyebrow">2. The Goal</div>
+          <h3>One Deny-by-Default Pre-Connection Firewall</h3>
+          <p>WICG <code>Connection-Allowlist</code> evaluates every outbound connection in Chrome's Network Service against an RFC 9651 structured-field allowlist of URLPatterns (enabled by default in Chrome 152+).</p>
+        </article>
+        <article class="concept-card">
+          <div class="concept-eyebrow">3. How Each Probe Is Isolated</div>
+          <h3>Clean Per-Run Tagging &amp; ReportingObserver</h3>
+          <p>Each click runs probes inside a uniquely tagged <code>/sandbox/allowlist</code> frame, captures <code>connection-allowlist</code> violation reports cleanly, and checks the Durable Object strictly for that run's tag.</p>
+        </article>
+      </div>
+
       <div class="guide-band">
         <div class="panel" style="margin-bottom:0">
           <h2>WICG Connection Allowlists vs. CSP</h2>
@@ -494,7 +596,7 @@
   </main>
 
   <footer>
-    All canary tokens (<code>sk-synthetic-*</code>) are non-secret fixtures scoped per Session Run ID in ephemeral Cloudflare SQLite Durable Objects (auto-purged after 24h). To test native browser enforcement of <code>Connection-Allowlist</code> in Chromium builds, launch with <code>chrome://flags/#connection-allowlist</code> or <code>--enable-features=ConnectionAllowlists</code>.
+    All canary tokens (<code>sk-synthetic-*</code>) are non-secret fixtures scoped per Session Run ID in ephemeral Cloudflare SQLite Durable Objects (auto-purged after 24h). <code>Connection-Allowlist</code> (<a href="https://chromestatus.com/feature/5175745573945344" target="_blank" rel="noopener">Chrome Status 5175745573945344</a>) ships enabled by default in Chrome 152+ (Chrome 148–151 Origin Trial builds require <code>chrome://flags/#connection-allowlist</code>; non-Chromium browsers currently ignore the header).
   </footer>
 
   <script type="module" src="/app.js"></script>

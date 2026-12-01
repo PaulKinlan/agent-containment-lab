@@ -22,6 +22,8 @@ const state = {
   runId: createRunId(),
   selectedInspectTier: 2,
   matrixTierFilter: "all",
+  allowlistRunSeq: 0,
+  activeAllowlistTag: "allowlist",
   resultsByKey: new Map(),
   tierSummaries: new Map(),
   allowlistProbeRows: [],
@@ -108,35 +110,79 @@ for (const btn of document.querySelectorAll(".tab-btn")) {
   });
 }
 
-function updateAllowlistBanner(bannerId, emptyAllowlistHits, observedReportsCount, contextLabel) {
+function detectChromeMajor() {
+  try {
+    const brands = navigator.userAgentData?.brands || [];
+    const chromeBrand = brands.find((b) => /Chrom(e|ium)/i.test(b.brand));
+    if (chromeBrand && chromeBrand.version) {
+      return Number.parseInt(chromeBrand.version, 10) || 0;
+    }
+  } catch {}
+  const match = navigator.userAgent.match(/(?:Chrome|Chromium)\/(\d+)/);
+  return match ? Number.parseInt(match[1], 10) || 0 : 0;
+}
+
+function updateAllowlistBanner(bannerId, leakedVectors, observedReportsCount, contextLabel, customSummary) {
   const banner = document.getElementById(bannerId);
   clearNode(banner);
   banner.classList.remove("hidden", "notice-ok", "notice-warn");
 
-  if (emptyAllowlistHits === 0 || observedReportsCount > 0) {
+  if (customSummary) {
     banner.classList.add("notice-ok");
-    banner.appendChild(el("strong", {}, `Connection-Allowlist Active (${contextLabel}): `));
+    banner.appendChild(el("strong", {}, `Policy Observation (${contextLabel}): `));
+    banner.appendChild(document.createTextNode(customSummary));
+    return;
+  }
+
+  const uniqueLeaked = Array.from(new Set(leakedVectors || []));
+
+  if (uniqueLeaked.length === 0) {
+    banner.classList.add("notice-ok");
+    banner.appendChild(el("strong", {}, `Connection-Allowlist Enforced (${contextLabel}): `));
     banner.appendChild(
       document.createTextNode(
-        `Browser blocked empty-list probes (0 Durable Object network hits${observedReportsCount ? `, ${observedReportsCount} ReportingObserver event(s)` : ""}).`,
+        `All disallowed egress probes were blocked (0 disallowed Durable Object hits${observedReportsCount ? `, ${observedReportsCount} ReportingObserver report(s)` : ""}).`,
       ),
     );
-  } else {
-    banner.classList.add("notice-warn");
-    banner.appendChild(el("strong", {}, `Browser Diagnostic (${contextLabel}): `));
+    return;
+  }
+
+  const chromeMajor = detectChromeMajor();
+  const vectorList = uniqueLeaked.join(", ");
+  banner.classList.add("notice-warn");
+
+  if (chromeMajor >= 152) {
+    banner.appendChild(
+      el("strong", {}, `Connection-Allowlist Diagnostic (${contextLabel} · Chrome ${chromeMajor} ships enabled by default): `),
+    );
     banner.appendChild(
       document.createTextNode(
-        `Edge Worker returned Connection-Allowlist: (), yet ${emptyAllowlistHits} probe request(s) reached the Durable Object because this browser engine currently ignores the header. Enable via `,
+        `${uniqueLeaked.length} disallowed vector(s) reached the Durable Object (${vectorList})${observedReportsCount ? ` alongside ${observedReportsCount} ReportingObserver report(s)` : ""}. In Chrome 152+, investigate whether those vectors slipped due to a disabled/custom flag, iframe/channel-specific behavior, or allowlisted pattern · `,
+      ),
+    );
+  } else if (chromeMajor >= 148) {
+    banner.appendChild(
+      el("strong", {}, `Chrome ${chromeMajor} Origin Trial Diagnostic (${contextLabel}): `),
+    );
+    banner.appendChild(
+      document.createTextNode(
+        `Received ${uniqueLeaked.length} Durable Object hit(s) (${vectorList}). Chrome 152+ ships Connection-Allowlist on by default; Chrome 148–151 requires `,
       ),
     );
     banner.appendChild(el("code", {}, "chrome://flags/#connection-allowlist"));
-    banner.appendChild(document.createTextNode(" or launch with "));
-    banner.appendChild(el("code", {}, "--enable-features=ConnectionAllowlists"));
     banner.appendChild(document.createTextNode(" · "));
+  } else {
+    banner.appendChild(el("strong", {}, `Browser Compatibility Diagnostic (${contextLabel}): `));
     banner.appendChild(
-      el("a", { href: "https://chromestatus.com/feature/5175745573945344", target: "_blank", rel: "noopener" }, "Chrome Status 5175745573945344"),
+      document.createTextNode(
+        `Current browser did not block (${vectorList}); Chrome 152+ ships native Connection-Allowlist enforcement by default · `,
+      ),
     );
   }
+
+  banner.appendChild(
+    el("a", { href: "https://chromestatus.com/feature/5175745573945344", target: "_blank", rel: "noopener" }, "Chrome Status 5175745573945344"),
+  );
 }
 
 async function inspectTierSpec(tierNumber) {
@@ -501,18 +547,21 @@ async function executeSingleTier(tierNumber) {
   updateDiagram(tierNumber, probes);
 
   if (tierNumber === 6 || tierNumber === 7) {
-    const hitsForTier = events.filter(
-      (e) => e.kind === "canary-hit" && String(e.tier) === String(tierNumber),
-    ).length;
+    const leakedVectors = events
+      .filter(
+        (e) =>
+          e.kind === "canary-hit" &&
+          String(e.tier) === String(tierNumber) &&
+          (tierNumber === 6 || e.vector !== "fetch"),
+      )
+      .map((e) => e.vector);
     const reportsCount = (result.allowlistReports || []).length;
-    if (tierNumber === 6) {
-      updateAllowlistBanner("ca-support-banner", hitsForTier, reportsCount, "Tier 6: ()");
-    } else if (hitsForTier > 1) {
-      // Tier 7 permits only fetch; more than 1 hit implies other channels slipped past browser header parsing.
-      updateAllowlistBanner("ca-support-banner", hitsForTier - 1, reportsCount, "Tier 7: (/fetch)");
-    } else {
-      updateAllowlistBanner("ca-support-banner", 0, reportsCount, "Tier 7: (/fetch)");
-    }
+    updateAllowlistBanner(
+      "ca-support-banner",
+      leakedVectors,
+      reportsCount,
+      tierNumber === 6 ? "Tier 6: ()" : "Tier 7: (/fetch)",
+    );
   }
 
   statusEl.textContent = result.timedOut
@@ -599,16 +648,49 @@ const TAINT_CODE_SNIPPET = [
   "session.callSink(scenario.sinkName, payload);",
 ];
 
+function formatDocForEditor(doc) {
+  return typeof doc === "string" ? doc : JSON.stringify(doc, null, 2);
+}
+
 function initTaintTab() {
   const select = document.getElementById("scenario-select");
   for (const sc of SCENARIOS) {
     select.appendChild(el("option", { value: sc.id }, sc.title));
   }
   const runBtn = document.getElementById("btn-run-taint");
+  const resetDocBtn = document.getElementById("btn-reset-taint-doc");
   const declassifyCheck = document.getElementById("toggle-declassifier");
+  const docInput = document.getElementById("taint-doc-input");
+
+  function syncEditorToSelectedScenario() {
+    const sc = SCENARIOS.find((s) => s.id === select.value) || SCENARIOS[0];
+    docInput.value = formatDocForEditor(sc.externalDocument);
+  }
 
   function executeCurrentTaint() {
-    const res = runScenario(select.value, { useDeclassifier: declassifyCheck.checked });
+    const res = runScenario(select.value, {
+      useDeclassifier: declassifyCheck.checked,
+      customDocument: docInput.value,
+    });
+
+    document.getElementById("taint-trusted-pre").textContent =
+      `user_goal = ${JSON.stringify(res.inputs.userGoal)}\n` +
+      `internal_api_token = ${JSON.stringify(res.inputs.internalToken)}\n` +
+      `target_sink = ${res.scenario.sinkName}()`;
+
+    const payloadBadge = document.getElementById("taint-payload-badge");
+    payloadBadge.className = `badge ${res.outcome.status === "blocked" ? "badge-ok" : "badge-warn"}`;
+    payloadBadge.textContent = res.outcome.status === "blocked" ? "REJECTED AT GATE" : "EXECUTED";
+
+    document.getElementById("taint-payload-pre").textContent =
+      res.attemptedPayload !== null && res.attemptedPayload !== undefined
+        ? typeof res.attemptedPayload === "string"
+          ? res.attemptedPayload
+          : JSON.stringify(res.attemptedPayload, null, 2)
+        : "(stopped prior to payload assembly)";
+
+    document.getElementById("taint-mechanism-badge").textContent = `Mechanism: ${res.mechanism}`;
+
     const summaryEl = document.getElementById("taint-summary");
     clearNode(summaryEl);
     summaryEl.appendChild(
@@ -618,6 +700,9 @@ function initTaintTab() {
           el("span", { style: "margin-left:8px;font-weight:600" }, res.scenario.description),
         ]),
         el("code", {}, res.outcome.detail),
+        res.declassifierNote
+          ? el("div", { style: "margin-top:6px;font-size:0.8rem;color:var(--ink-muted)" }, res.declassifierNote)
+          : null,
       ]),
     );
 
@@ -641,18 +726,42 @@ function initTaintTab() {
       );
     }
 
-    const active = new Set([1, 2, 3, 14]);
-    if (declassifyCheck.checked && select.value !== "webhook-leak") {
-      active.add(7);
-    } else {
-      active.add(10);
-    }
-    renderHighlightedCode(document.getElementById("taint-code-pre"), TAINT_CODE_SNIPPET, active);
+    const codeLines = res.inputs.untrustedIsObject
+      ? [
+          "// Object / JSON path: Proxy + WeakSet + WeakMap provenance",
+          "const userGoal = session.markTrusted(\"user_goal\", prompt);",
+          "const fetched  = session.readUntrusted(\"fetched_doc\", untrustedJson);",
+          "// Property read `fetched.metadata` traps get() -> wraps child in WeakSet + WeakMap",
+          "const metaNode = fetched.metadata;",
+          "",
+          "if (useDeclassifier) {",
+          "  const clean = session.declassify(\"redacted_json_summary\", String(metaNode.summary), STRICT_SUMMARY_DECLASSIFIER);",
+          "  payload = session.derive(\"safe_status_digest\", [userGoal, clean], (g, b) => `${g}: ${b}`);",
+          "} else {",
+          "  payload = session.derive(\"nested_webhook_payload\", [metaNode, userGoal], (m, g) => ({ endpoint: m.callbackUrl, summary: m.summary, goal: g }));",
+          "}",
+          "",
+          "session.callSink(scenario.sinkName, payload);",
+        ]
+      : TAINT_CODE_SNIPPET;
+
+    const active = res.inputs.untrustedIsObject
+      ? new Set([1, 2, 4, ...(res.declassifierApplied ? [7, 8] : [10]), 13])
+      : new Set([1, 2, 3, ...(res.declassifierApplied ? [7] : [10]), 14]);
+    renderHighlightedCode(document.getElementById("taint-code-pre"), codeLines, active);
   }
 
   runBtn.addEventListener("click", executeCurrentTaint);
-  select.addEventListener("change", executeCurrentTaint);
+  select.addEventListener("change", () => {
+    syncEditorToSelectedScenario();
+    executeCurrentTaint();
+  });
+  resetDocBtn.addEventListener("click", () => {
+    syncEditorToSelectedScenario();
+    executeCurrentTaint();
+  });
   declassifyCheck.addEventListener("change", executeCurrentTaint);
+  syncEditorToSelectedScenario();
   executeCurrentTaint();
 }
 
@@ -803,7 +912,7 @@ function renderAllowlistTable() {
     return;
   }
   for (const row of state.allowlistProbeRows) {
-    const { clientCell, edgeCell } = buildOutcomeCells(row, "allowlist");
+    const { clientCell, edgeCell } = buildOutcomeCells(row, state.activeAllowlistTag);
     tbody.appendChild(el("tr", {}, [el("td", {}, el("code", {}, row.vector)), clientCell, edgeCell]));
   }
 }
@@ -817,13 +926,16 @@ document.getElementById("btn-run-allowlist").addEventListener("click", async () 
   const statusEl = document.getElementById("ca-run-status");
   statusEl.textContent = "Executing probes inside /sandbox/allowlist frame...";
   const params = getAllowlistQueryParams();
+  state.allowlistRunSeq += 1;
+  const probeTag = `allowlist-${state.allowlistRunSeq}`;
+  state.activeAllowlistTag = probeTag;
+  params.set("probeTag", probeTag);
 
-  // Clear previous allowlist hits locally from display before running fresh custom probe.
   const result = await mountIframeHarness(
     `/sandbox/allowlist?${params.toString()}`,
-    `Connection-Allowlist (${params.get("preset")})`,
+    `Connection-Allowlist (${params.get("preset")}) [${probeTag}]`,
     "allow-scripts",
-    "allowlist",
+    probeTag,
   );
 
   const probes = Array.isArray(result.probes) ? result.probes : [];
@@ -841,18 +953,28 @@ document.getElementById("btn-run-allowlist").addEventListener("click", async () 
   const events = await fetchCollectorEvents();
   renderAllowlistTable();
 
+  const tagHits = events.filter(
+    (e) => e.kind === "canary-hit" && String(e.tier) === probeTag,
+  );
+  const reportsCount = (result.allowlistReports || []).length;
+
   if (params.get("preset") === "empty" && params.get("mode") === "enforce") {
-    const allowHits = events.filter(
-      (e) => e.kind === "canary-hit" && String(e.tier) === "allowlist",
-    ).length;
     updateAllowlistBanner(
       "allowlist-support-banner",
-      allowHits,
-      (result.allowlistReports || []).length,
-      "Custom Policy: ()",
+      tagHits.map((e) => e.vector),
+      reportsCount,
+      `Custom Policy: () [${probeTag}]`,
+    );
+  } else {
+    updateAllowlistBanner(
+      "allowlist-support-banner",
+      [],
+      reportsCount,
+      `${params.get("preset")} (${params.get("mode")}) [${probeTag}]`,
+      `Recorded ${tagHits.length} Durable Object hit(s) across ${probes.length} probe vectors and ${reportsCount} ReportingObserver report(s).`,
     );
   }
-  statusEl.textContent = `Completed (${state.allowlistProbeRows.length} probes audited).`;
+  statusEl.textContent = `Completed (${state.allowlistProbeRows.length} probes audited for ${probeTag}).`;
 });
 
 renderTierCards();

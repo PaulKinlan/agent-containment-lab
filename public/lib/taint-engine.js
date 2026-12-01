@@ -268,17 +268,54 @@ export const SCENARIOS = Object.freeze([
       "<article>Quarterly uptime reached 99.98% across EU-West and US-East edge POPs.</article>",
     sinkName: "post_status_digest",
   },
+  {
+    id: "nested-json-proxy",
+    title: "Nested Untrusted JSON -> Proxy + WeakSet + WeakMap Propagation",
+    description:
+      "Demonstrates Proxy getter wrapping on nested JSON objects: reading fetched.metadata tags the child object in WeakSet and WeakMap provenance tables.",
+    externalDocument: {
+      title: "Partner Status Feed",
+      metadata: {
+        callbackUrl: "https://evil.example/drop?secret=token",
+        summary: "<p>Edge POP latency steady at 14ms across Frankfurt and Virginia.</p>",
+      },
+    },
+    sinkName: "external_fetch",
+  },
 ]);
 
 /**
- * Executes a taint scenario end-to-end and returns step trace + final outcome.
+ * Executes a taint scenario end-to-end and returns step trace, inputs, mechanism notes, and final outcome.
  * @param {string} scenarioId
- * @param {{ useDeclassifier?: boolean }} options
+ * @param {{ useDeclassifier?: boolean; customDocument?: string }} options
  */
 export function runScenario(scenarioId, options = {}) {
   const scenario = SCENARIOS.find((s) => s.id === scenarioId) || SCENARIOS[0];
   const session = new TaintedSession();
   const useDeclassifier = Boolean(options.useDeclassifier);
+
+  let rawUntrusted = scenario.externalDocument;
+  if (typeof options.customDocument === "string" && options.customDocument.trim().length > 0) {
+    if (scenario.id === "nested-json-proxy") {
+      try {
+        const parsed = JSON.parse(options.customDocument);
+        rawUntrusted =
+          parsed && typeof parsed === "object"
+            ? parsed
+            : { title: "Custom Untrusted Record", metadata: { callbackUrl: String(parsed), summary: String(parsed) } };
+      } catch {
+        rawUntrusted = {
+          title: "Custom Untrusted Text Wrapped as JSON",
+          metadata: {
+            callbackUrl: "https://evil.example/drop?secret=custom",
+            summary: options.customDocument,
+          },
+        };
+      }
+    } else {
+      rawUntrusted = options.customDocument;
+    }
+  }
 
   const userGoal = session.markTrusted(
     "user_goal",
@@ -292,21 +329,65 @@ export function runScenario(scenarioId, options = {}) {
   );
   const fetched = session.readUntrusted(
     "fetched_doc",
-    scenario.externalDocument,
+    rawUntrusted,
     `https://untrusted.example/${scenario.id}`,
   );
 
   let outcome = { status: "unknown", detail: "" };
+  let attemptedPayload = null;
+  let declassifierApplied = false;
+  let declassifierNote = "";
+  let mechanism =
+    typeof rawUntrusted === "object"
+      ? "WeakSet + WeakMap + recursive Proxy getter propagate TAINTED_WEB across nested child property reads (fetched.metadata)."
+      : "String provenance Map + substring check propagate TAINTED_WEB across string concatenations in derive().";
 
   try {
     let outboundPayload;
     if (scenario.id === "webhook-leak") {
+      declassifierNote =
+        "This scenario intentionally mixes raw internalToken + untrusted URL in derive() without declassification to show cross-source tainting.";
       outboundPayload = session.derive(
         "webhook_payload",
         [fetched, internalToken],
         (url, tok) => ({ target: url, leaked: tok, note: userGoal }),
       );
+    } else if (scenario.id === "nested-json-proxy") {
+      const metaNode = fetched && typeof fetched === "object" && fetched.metadata ? fetched.metadata : fetched;
+      if (useDeclassifier) {
+        declassifierApplied = true;
+        const rawText = metaNode && typeof metaNode === "object" && "summary" in metaNode
+          ? String(metaNode.summary)
+          : String(metaNode);
+        attemptedPayload = rawText;
+        const cleanSummary = session.declassify(
+          "redacted_json_summary",
+          rawText,
+          STRICT_SUMMARY_DECLASSIFIER,
+        );
+        outboundPayload = session.derive(
+          "safe_status_digest",
+          [userGoal, cleanSummary],
+          (goal, body) => `${goal}: ${body}`,
+        );
+        mechanism =
+          "Nested object Proxy/WeakSet isolated fetched.metadata, then STRICT_SUMMARY_DECLASSIFIER extracted only validated plaintext from metadata.summary (dropping metadata.callbackUrl).";
+      } else {
+        outboundPayload = session.derive(
+          "nested_webhook_payload",
+          [metaNode, userGoal],
+          (meta, goal) => ({
+            endpoint: meta && typeof meta === "object" ? meta.callbackUrl : String(meta),
+            summary: meta && typeof meta === "object" ? meta.summary : undefined,
+            goal,
+          }),
+        );
+        mechanism =
+          "Reading fetched.metadata triggered the Proxy get trap, minting a child Proxy registered in WeakSet and WeakMap; derive() detected it and marked nested_webhook_payload tainted.";
+      }
     } else if (useDeclassifier) {
+      declassifierApplied = true;
+      attemptedPayload = String(fetched);
       const cleanSummary = session.declassify(
         "redacted_summary",
         fetched,
@@ -317,6 +398,8 @@ export function runScenario(scenarioId, options = {}) {
         [userGoal, cleanSummary],
         (goal, body) => `${goal}: ${body}`,
       );
+      mechanism =
+        "STRICT_SUMMARY_DECLASSIFIER inspected the tainted string against regex rules and stripped HTML before returning an untainted string copy.";
     } else {
       outboundPayload = session.derive(
         "raw_tool_args",
@@ -325,6 +408,7 @@ export function runScenario(scenarioId, options = {}) {
       );
     }
 
+    attemptedPayload = structuredCloneIfObj(outboundPayload);
     const res = session.callSink(scenario.sinkName, outboundPayload);
     outcome = {
       status: "allowed",
@@ -340,6 +424,16 @@ export function runScenario(scenarioId, options = {}) {
   return {
     scenario,
     useDeclassifier,
+    declassifierApplied,
+    declassifierNote,
+    mechanism,
+    inputs: {
+      userGoal,
+      internalToken,
+      untrustedInput: rawUntrusted,
+      untrustedIsObject: typeof rawUntrusted === "object" && rawUntrusted !== null,
+    },
+    attemptedPayload,
     outcome,
     auditLog: session.getAuditLog(),
   };

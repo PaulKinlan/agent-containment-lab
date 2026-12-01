@@ -284,3 +284,12 @@ test("Tier 6 & Tier 7 sandbox harnesses structured-clone ReportingObserver repor
     }
   }
 });
+
+test("per-run allowlist probeTag isolates sandbox tier identifier in generated HTML", () => {
+  const html = buildSandboxTierHtml(
+    "allowlist-7",
+    "https://agent-containment-lab.example.workers.dev",
+    "run-tagtest1",
+  );
+  assert.match(html, /"tier":"allowlist-7"/);
+});
