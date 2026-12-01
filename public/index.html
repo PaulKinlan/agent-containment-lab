@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Containment Lab — Web + AI Platform Boundaries</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div>
+        <h1>Agent Containment Lab</h1>
+        <p class="subtitle">Cross-engine browser containment conformance suite, Canvas-style taint runtime, and sealed private-AI enclave backed by a Cloudflare Durable Object collector.</p>
+      </div>
+      <div class="session-pill">
+        Run ID: <span id="run-id-display">initializing</span>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Intentional synthetic DOM canary read only by same-origin / breached Tier 1 & Tier 2 probes -->
+    <span class="hidden" data-host-secret="SYNTHETIC_HOST_DOM_SECRET_8812">synthetic-host-canary</span>
+
+    <nav class="tabs" role="tablist" aria-label="Lab modules">
+      <button type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="conformance">1. Containment Conformance Suite</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="taint">2. Canvas-Style Taint Runtime</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="enclave">3. Sealed Private-AI Enclave</button>
+    </nav>
+
+    <section id="tab-conformance" role="tabpanel">
+      <div class="panel">
+        <h2>Cross-Engine Containment Conformance Suite</h2>
+        <p class="lead">Runs live egress probes across five browser isolation architectures and verifies which probes actually reached the remote Cloudflare SQLite Durable Object collector alongside live <code>SecurityPolicyViolationEvent</code> and <code>Reporting-Endpoints</code> telemetry.</p>
+
+        <div class="controls">
+          <button type="button" id="btn-run-all-tiers" class="action">Run All 5 Tiers</button>
+          <button type="button" id="btn-clear-events" class="secondary">Clear Collector Events</button>
+          <button type="button" id="btn-export-json" class="secondary">Export JSON Matrix</button>
+          <span id="conformance-status" class="subtitle">Ready.</span>
+        </div>
+
+        <div class="tier-grid" id="tier-cards"></div>
+      </div>
+
+      <div class="split">
+        <div class="panel">
+          <h2>Probe Matrix (Client Probe vs. Durable Object Collector)</h2>
+          <div style="overflow:auto">
+            <table>
+              <thead>
+                <tr>
+                  <th>Tier</th>
+                  <th>Vector</th>
+                  <th>Client Observation</th>
+                  <th>Edge Collector Verified</th>
+                </tr>
+              </thead>
+              <tbody id="matrix-tbody">
+                <tr><td colspan="4" style="color:var(--muted)">Select a tier or click "Run All 5 Tiers" to execute probes.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2>Active Sandbox Frame &amp; Edge Telemetry</h2>
+          <p class="lead">Tiers 1–4 mount live iframes below so interactive vectors such as the user-gesture <code>window.open()</code> button can be triggered directly.</p>
+          <div class="sandbox-viewport" id="frame-mount">
+            <div style="color:var(--muted);font-size:0.84rem">No HTML tier frame active yet.</div>
+          </div>
+          <h3 style="margin:14px 0 6px;font-size:0.92rem">Edge Collector &amp; CSP Report Feed</h3>
+          <div id="collector-feed" class="log-box">Waiting for probe execution...</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-taint" class="hidden" role="tabpanel">
+      <div class="panel">
+        <h2>Canvas-Style Information-Flow Taint Runtime</h2>
+        <p class="lead">Simulates control/data separation using ES <code>Proxy</code> wrappers, a <code>WeakSet</code> taint registry, derived string provenance tracking, and typed <code>Declassifier</code> checks before privileged tool sinks execute.</p>
+
+        <div class="controls">
+          <label for="scenario-select">Scenario:</label>
+          <select id="scenario-select"></select>
+          <label class="check">
+            <input type="checkbox" id="toggle-declassifier">
+            Route through strict <code>STRICT_SUMMARY_DECLASSIFIER</code>
+          </label>
+          <button type="button" id="btn-run-taint" class="action">Execute Flow</button>
+        </div>
+
+        <div id="taint-summary" style="margin-bottom:12px"></div>
+        <table>
+          <thead>
+            <tr>
+              <th>Step</th>
+              <th>Operation</th>
+              <th>Binding / Sink</th>
+              <th>Status</th>
+              <th>Provenance / Policy Detail</th>
+            </tr>
+          </thead>
+          <tbody id="taint-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="tab-enclave" class="hidden" role="tabpanel">
+      <div class="panel">
+        <h2>Sealed Private-AI Enclave &amp; Runtime Capability Probe</h2>
+        <p class="lead">Demonstrates how sensitive local data can be processed inside a zero-network frame (<code>connect-src 'none'</code>, <code>img-src 'none'</code>, <code>form-action 'none'</code>) vs. an unisolated page holding the same secrets, paired with real browser AI hardware capability detection.</p>
+
+        <div class="panel" style="background:var(--panel-elevated)">
+          <h3 style="margin:0 0 8px;font-size:0.95rem">Live Client Hardware &amp; Built-In AI Surface</h3>
+          <div id="capability-grid" class="tier-grid"></div>
+        </div>
+
+        <div class="split">
+          <div class="panel" style="background:var(--panel-elevated)">
+            <h3>Standard Unisolated Context</h3>
+            <p class="lead">Same-Origin Policy permits first-party and injected script channels to reach <code>/api/canary</code>.</p>
+            <div class="controls">
+              <button type="button" id="btn-unsealed-probe" class="action">Simulate Injection in Standard Context</button>
+            </div>
+            <div id="unsealed-log" class="log-box">Ready. Attempts direct fetch + img exfiltration from host origin.</div>
+          </div>
+
+          <div class="panel" style="background:var(--panel-elevated)">
+            <h3>Sealed Zero-Egress Enclave (<code>/enclave/sealed</code>)</h3>
+            <p class="lead">Even when prompt injection inside the sealed frame triggers <code>fetch()</code> and <code>&lt;img&gt;</code>, HTTP CSP blocks every outbound request.</p>
+            <div id="enclave-mount"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    All canary tokens (<code>sk-synthetic-*</code>) are non-secret test fixtures scoped per Run ID inside ephemeral Cloudflare SQLite Durable Objects (24h auto-purge). Inspect HTTP headers on <code>/sandbox/tier/4</code> and <code>/enclave/sealed</code> in DevTools or via curl.
+  </footer>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
