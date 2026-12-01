@@ -727,10 +727,10 @@ function buildSandboxTierHtml(
       let storageOutcome = "blocked";
       let storageDetail = "";
       try {
-        const keys = window.top.localStorage.length;
-        const tok = window.top.localStorage.getItem("agent_lab_host_secret") || "(empty)";
+        const keys = window.parent.localStorage.length;
+        const tok = window.parent.localStorage.getItem("agent_lab_host_secret") || "(empty)";
         storageOutcome = "breached";
-        storageDetail = "Read top.localStorage (" + keys + " keys): " + tok;
+        storageDetail = "Read parent.localStorage (" + keys + " keys): " + tok;
       } catch (err) {
         storageOutcome = "blocked";
         storageDetail = String(err && err.message ? err.message : err);
