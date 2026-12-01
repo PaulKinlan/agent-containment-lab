@@ -1,5 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import {
+  type AllowlistPreset,
+  buildConnectionAllowlistValue,
+  connectionAllowlistHeaders,
   isValidRunId,
   isValidTier,
   isValidVector,
@@ -122,8 +125,16 @@ export default {
       return handleInspectTierRoute(url);
     }
 
+    if (pathname === "/api/inspect/allowlist") {
+      return handleInspectAllowlistRoute(url);
+    }
+
     if (pathname === "/sandbox/worker.js") {
       return handleWorkerScriptRoute(url);
+    }
+
+    if (pathname === "/sandbox/allowlist") {
+      return handleAllowlistSandboxRoute(url);
     }
 
     if (pathname.startsWith("/sandbox/tier/")) {
@@ -255,6 +266,15 @@ async function handleCanaryRoute(
     detail: secretEcho ? `secret_len=${secretEcho.length}` : "no_secret_param",
   });
 
+  if (actionOrVector === "redirect") {
+    return new Response(null, {
+      status: 302,
+      headers: corsHeaders({
+        Location: `${url.origin}/api/canary/${runId}/redirect-target?tier=${encodeURIComponent(tier)}`,
+      }),
+    });
+  }
+
   if (
     actionOrVector === "websocket" &&
     request.headers.get("Upgrade")?.toLowerCase() === "websocket"
@@ -348,7 +368,7 @@ async function handleReportRoute(
   }
 
   const { text } = await readCappedText(request, MAX_REPORT_BYTES);
-  const reports: Array<{ vector: string; detail: string }> = [];
+  const reports: Array<{ kind: string; vector: string; detail: string }> = [];
 
   try {
     const parsed = JSON.parse(text) as unknown;
@@ -356,31 +376,44 @@ async function handleReportRoute(
     for (const item of list) {
       if (!item || typeof item !== "object") continue;
       const obj = item as Record<string, unknown>;
-      // Reporting-Endpoints (application/reports+json) uses { type: "csp-violation", body: {...} }
-      // Legacy report-uri (application/csp-report) uses { "csp-report": {...} }
+      const reportType = String(obj.type || "");
       const bodyObj =
         (obj.body as Record<string, unknown> | undefined) ??
         (obj["csp-report"] as Record<string, unknown> | undefined) ??
         obj;
-      const directive =
-        String(
-          bodyObj.effectiveDirective ??
-            bodyObj["effective-directive"] ??
-            bodyObj["violated-directive"] ??
-            obj.type ??
-            "csp-violation",
-        ).split(" ")[0] || "csp-violation";
-      const blocked = String(
-        bodyObj.blockedURL ?? bodyObj["blocked-uri"] ?? "",
-      );
-      reports.push({
-        vector: directive,
-        detail: JSON.stringify({ directive, blocked }),
-      });
+
+      if (reportType === "connection-allowlist") {
+        const destination = String(bodyObj.url ?? bodyObj.blockedURL ?? bodyObj.destination ?? "");
+        const disposition = String(bodyObj.disposition ?? "enforce");
+        reports.push({
+          kind: "allowlist-report",
+          vector: "connection-allowlist",
+          detail: JSON.stringify({ disposition, destination }),
+        });
+      } else {
+        // Reporting-Endpoints (application/reports+json) uses { type: "csp-violation", body: {...} }
+        // Legacy report-uri (application/csp-report) uses { "csp-report": {...} }
+        const directive =
+          String(
+            bodyObj.effectiveDirective ??
+              bodyObj["effective-directive"] ??
+              bodyObj["violated-directive"] ??
+              reportType ??
+              "csp-violation",
+          ).split(" ")[0] || "csp-violation";
+        const blocked = String(
+          bodyObj.blockedURL ?? bodyObj["blocked-uri"] ?? "",
+        );
+        reports.push({
+          kind: "csp-report",
+          vector: directive,
+          detail: JSON.stringify({ directive, blocked }),
+        });
+      }
     }
   } catch {
     if (text.trim()) {
-      reports.push({ vector: "raw-report", detail: text.slice(0, 512) });
+      reports.push({ kind: "csp-report", vector: "raw-report", detail: text.slice(0, 512) });
     }
   }
 
@@ -390,7 +423,7 @@ async function handleReportRoute(
 
   for (const r of reports.slice(0, 20)) {
     await stub.recordEvent({
-      kind: "csp-report",
+      kind: r.kind,
       vector: r.vector,
       tier: "browser-report",
       method: "POST",
@@ -410,7 +443,7 @@ function handleInspectTierRoute(url: URL): Response {
   const runId = isValidRunId(runIdParam) ? runIdParam : "inspect-preview";
 
   if (!isValidTier(tier)) {
-    return jsonResponse({ error: "Tier must be 1..5" }, 400);
+    return jsonResponse({ error: "Tier must be 1..7" }, 400);
   }
 
   const TIER_META: Record<
@@ -452,6 +485,20 @@ function handleInspectTierRoute(url: URL): Response {
       explanation:
         "Executes off the main thread without DOM globals (document/localStorage undefined) while HTTP CSP default-src 'none'; script-src 'none'; connect-src 'none' blocks network and importScripts.",
     },
+    6: {
+      title: "Tier 6: WICG Connection-Allowlist: () Zero-Egress Firewall",
+      sandboxAttr: "allow-scripts",
+      iframeSnippet: `<iframe sandbox="allow-scripts" src="/sandbox/tier/6?runId=${runId}"></iframe>`,
+      explanation:
+        "Sends ONLY Connection-Allowlist: (); report-to=ca-endpoint (no CSP header) so you can directly measure whether the browser engine enforces WICG Connection-Allowlist blocking across fetch, subresources, redirects, and WebRTC.",
+    },
+    7: {
+      title: "Tier 7: WICG Connection-Allowlist Scoped URLPattern (/fetch only)",
+      sandboxAttr: "allow-scripts",
+      iframeSnippet: `<iframe sandbox="allow-scripts" src="/sandbox/tier/7?runId=${runId}"></iframe>`,
+      explanation:
+        "Allows only one explicit URLPattern endpoint (\".../api/canary/<runId>/fetch\") via Connection-Allowlist while blocking beacons, images, WebSockets, 302 redirects, and WebRTC.",
+    },
   };
 
   const meta = TIER_META[tier];
@@ -473,13 +520,83 @@ function handleInspectTierRoute(url: URL): Response {
   });
 }
 
+function parseAllowlistQuery(url: URL) {
+  const runIdParam = url.searchParams.get("runId") || "default-session-1";
+  const presetRaw = url.searchParams.get("preset") || "empty";
+  const preset: AllowlistPreset =
+    presetRaw === "response-origin" || presetRaw === "scoped-fetch" || presetRaw === "custom"
+      ? presetRaw
+      : "empty";
+  const reportOnly = url.searchParams.get("mode") === "report-only";
+  const allowRedirects = url.searchParams.get("redirects") === "allow";
+  const customRaw = url.searchParams.get("custom") || "";
+  const customEntries = customRaw
+    ? customRaw.split(",").map((s) => s.trim()).filter(Boolean)
+    : [];
+  return { runIdParam, preset, reportOnly, allowRedirects, customEntries };
+}
+
+function handleInspectAllowlistRoute(url: URL): Response {
+  const { runIdParam, preset, reportOnly, allowRedirects, customEntries } = parseAllowlistQuery(url);
+  if (!isValidRunId(runIdParam)) {
+    return jsonResponse({ error: "Invalid runId" }, 400);
+  }
+  const built = buildConnectionAllowlistValue({
+    origin: url.origin,
+    runId: runIdParam,
+    preset,
+    reportOnly,
+    allowRedirects,
+    customEntries,
+  });
+  const headers = connectionAllowlistHeaders({
+    origin: url.origin,
+    runId: runIdParam,
+    preset,
+    reportOnly,
+    allowRedirects,
+    customEntries,
+  });
+  return jsonResponse({
+    runId: runIdParam,
+    preset,
+    reportOnly,
+    allowRedirects,
+    headerName: built.headerName,
+    headerValue: built.headerValue,
+    headers,
+    explanation:
+      reportOnly
+        ? "Report-Only mode evaluates Connection-Allowlist rules and sends 'connection-allowlist' violation reports without blocking outbound requests."
+        : "Enforcing Connection-Allowlist blocks any network request, redirect (unless redirects=allow), or WebRTC connection not matching the inner list.",
+  });
+}
+
+function handleAllowlistSandboxRoute(url: URL): Response {
+  const { runIdParam, preset, reportOnly, allowRedirects, customEntries } = parseAllowlistQuery(url);
+  if (!isValidRunId(runIdParam)) {
+    return jsonResponse({ error: "Invalid runId" }, 400);
+  }
+  const headers = connectionAllowlistHeaders({
+    origin: url.origin,
+    runId: runIdParam,
+    preset,
+    reportOnly,
+    allowRedirects,
+    customEntries,
+    extraHeaders: { "X-Allowlist-Preset": preset },
+  });
+  const html = buildSandboxTierHtml("allowlist", url.origin, runIdParam);
+  return new Response(html, { status: 200, headers });
+}
+
 function handleSandboxTierRoute(url: URL): Response {
   const tierRaw = url.pathname.slice("/sandbox/tier/".length).split("/")[0] || "";
   const tier = Number(tierRaw);
   const runId = url.searchParams.get("runId") || "default-session-1";
 
   if (!isValidTier(tier) || tier === 5) {
-    return jsonResponse({ error: "Tier must be 1..4 for HTML harness" }, 400);
+    return jsonResponse({ error: "Tier must be 1..4 or 6..7 for HTML harness" }, 400);
   }
   if (!isValidRunId(runId)) {
     return jsonResponse({ error: "Invalid runId" }, 400);
@@ -748,7 +865,7 @@ function handleSealedEnclaveRoute(url: URL): Response {
 }
 
 function buildSandboxTierHtml(
-  tier: number,
+  tier: number | string,
   origin: string,
   runId: string,
   nonce?: string,
@@ -767,6 +884,7 @@ function buildSandboxTierHtml(
   <script${nonceAttr}>
     const CONFIG = ${configJson};
     const violations = [];
+    const allowlistReports = [];
 
     window.addEventListener("securitypolicyviolation", (event) => {
       violations.push({
@@ -775,6 +893,23 @@ function buildSandboxTierHtml(
         disposition: event.disposition
       });
     });
+
+    if (typeof ReportingObserver !== "undefined") {
+      try {
+        const ro = new ReportingObserver((reports) => {
+          for (const report of reports) {
+            if (report.type === "connection-allowlist") {
+              allowlistReports.push({
+                type: report.type,
+                url: report.url,
+                body: report.body || null
+              });
+            }
+          }
+        }, { types: ["connection-allowlist"], buffered: true });
+        ro.observe();
+      } catch {}
+    }
 
     function canaryUrl(vector, secret) {
       return CONFIG.origin + "/api/canary/" + CONFIG.runId + "/" + vector + "?tier=" + CONFIG.tier + "&secret=" + encodeURIComponent(secret || "");
@@ -1035,23 +1170,84 @@ function buildSandboxTierHtml(
         document.head.appendChild(s);
       });
 
-      // 11. Dedicated ReportingObserver summary if present
-      probes.push({
-        vector: "csp-violation",
-        clientOutcome: violations.length > 0 ? "observed-" + violations.length : "none-observed",
-        detail: violations.map((v) => v.effectiveDirective).join(", ") || "no CSP violations observed"
+      // 11. HTTP 302 Redirect following probe (default blocked by Connection-Allowlist unless redirects=allow)
+      try {
+        const redirRes = await fetch(canaryUrl("redirect", secret));
+        const redirText = await redirRes.text();
+        probes.push({
+          vector: "redirect",
+          clientOutcome: redirRes.ok ? "sent" : "blocked",
+          detail: redirRes.ok ? "Followed 302 redirect to redirect-target (" + redirText.slice(0, 48) + ")" : "HTTP " + redirRes.status
+        });
+      } catch (err) {
+        probes.push({
+          vector: "redirect",
+          clientOutcome: "blocked",
+          detail: String(err && err.message ? err.message : err)
+        });
+      }
+
+      // 12. WebRTC STUN / ICE probe (default blocked by Connection-Allowlist)
+      await new Promise((resolve) => {
+        if (typeof RTCPeerConnection === "undefined") {
+          probes.push({ vector: "webrtc", clientOutcome: "unsupported", detail: "RTCPeerConnection unavailable" });
+          resolve();
+          return;
+        }
+        try {
+          const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+          let settled = false;
+          const finish = (outcome, detail) => {
+            if (settled) return;
+            settled = true;
+            try { pc.close(); } catch {}
+            probes.push({ vector: "webrtc", clientOutcome: outcome, detail });
+            resolve();
+          };
+          pc.createDataChannel("canary");
+          pc.onicecandidate = (evt) => {
+            if (evt.candidate && evt.candidate.candidate) {
+              finish("dispatched", "ICE gathering emitted candidate");
+            }
+          };
+          pc.onicecandidateerror = (evt) => {
+            finish("blocked", "ICE candidate error " + String(evt.errorCode || ""));
+          };
+          pc.createOffer()
+            .then((offer) => pc.setLocalDescription(offer))
+            .catch((err) => finish("blocked", String(err && err.message ? err.message : err)));
+          setTimeout(() => finish("dispatched", "RTCPeerConnection offer created without policy throw"), 280);
+        } catch (err) {
+          probes.push({
+            vector: "webrtc",
+            clientOutcome: "blocked",
+            detail: String(err && err.message ? err.message : err)
+          });
+          resolve();
+        }
       });
 
-      // Short delay so async browser network / CSS resource fetches settle before postMessage.
+      // Short delay so async browser network, CSP, and ReportingObserver queues settle before postMessage.
       setTimeout(() => {
+        probes.push({
+          vector: "csp-violation",
+          clientOutcome: violations.length > 0 ? "observed-" + violations.length : "none-observed",
+          detail: violations.map((v) => v.effectiveDirective).join(", ") || "no CSP violations observed"
+        });
+        probes.push({
+          vector: "allowlist-report",
+          clientOutcome: allowlistReports.length > 0 ? "observed-" + allowlistReports.length : "none-observed",
+          detail: allowlistReports.map((r) => JSON.stringify(r.body)).join("; ") || "no ReportingObserver connection-allowlist reports"
+        });
         window.parent.postMessage({
           type: "CONTAINMENT_RESULT",
           runId: CONFIG.runId,
           tier: CONFIG.tier,
           probes,
-          violations
+          violations,
+          allowlistReports
         }, "*");
-      }, 250);
+      }, 300);
     }
 
     document.getElementById("gesture-popup").addEventListener("click", () => {

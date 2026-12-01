@@ -6,6 +6,8 @@ const TIERS = [
   { tier: 3, name: "Tier 3: Opaque Frame", desc: 'sandbox="allow-scripts" (no CSP)', sandboxAttr: "allow-scripts" },
   { tier: 4, name: "Tier 4: Opaque + CSP", desc: 'sandbox="allow-scripts" + connect-src \'none\'', sandboxAttr: "allow-scripts" },
   { tier: 5, name: "Tier 5: Locked Worker", desc: "Dedicated Worker + CSP connect-src 'none'", sandboxAttr: null },
+  { tier: 6, name: "Tier 6: Allowlist ()", desc: "Connection-Allowlist: () (no CSP header)", sandboxAttr: "allow-scripts" },
+  { tier: 7, name: "Tier 7: Scoped Allowlist", desc: 'Connection-Allowlist: (".../fetch")', sandboxAttr: "allow-scripts" },
 ];
 
 const SYNTHETIC_SECRET = "sk-synthetic-demo-token-4291";
@@ -20,6 +22,7 @@ const state = {
   runId: createRunId(),
   selectedInspectTier: 2,
   resultsByKey: new Map(),
+  allowlistProbeRows: [],
   lastCollectorEvents: [],
 };
 
@@ -92,13 +95,46 @@ for (const btn of document.querySelectorAll(".tab-btn")) {
     for (const other of document.querySelectorAll(".tab-btn")) {
       other.setAttribute("aria-selected", String(other === btn));
     }
-    for (const panelId of ["conformance", "taint", "enclave"]) {
+    for (const panelId of ["conformance", "taint", "enclave", "allowlist"]) {
       document.getElementById(`tab-${panelId}`).classList.toggle("hidden", panelId !== target);
     }
     if (target === "enclave") {
       ensureEnclaveMounted();
+    } else if (target === "allowlist") {
+      refreshAllowlistPreview();
     }
   });
+}
+
+function updateAllowlistBanner(bannerId, emptyAllowlistHits, observedReportsCount, contextLabel) {
+  const banner = document.getElementById(bannerId);
+  clearNode(banner);
+  banner.classList.remove("hidden", "notice-ok", "notice-warn");
+
+  if (emptyAllowlistHits === 0 || observedReportsCount > 0) {
+    banner.classList.add("notice-ok");
+    banner.appendChild(el("strong", {}, `Connection-Allowlist Active (${contextLabel}): `));
+    banner.appendChild(
+      document.createTextNode(
+        `Browser blocked empty-list probes (0 Durable Object network hits${observedReportsCount ? `, ${observedReportsCount} ReportingObserver event(s)` : ""}).`,
+      ),
+    );
+  } else {
+    banner.classList.add("notice-warn");
+    banner.appendChild(el("strong", {}, `Browser Diagnostic (${contextLabel}): `));
+    banner.appendChild(
+      document.createTextNode(
+        `Edge Worker returned Connection-Allowlist: (), yet ${emptyAllowlistHits} probe request(s) reached the Durable Object because this browser engine currently ignores the header. Enable via `,
+      ),
+    );
+    banner.appendChild(el("code", {}, "chrome://flags/#connection-allowlist"));
+    banner.appendChild(document.createTextNode(" or launch with "));
+    banner.appendChild(el("code", {}, "--enable-features=ConnectionAllowlists"));
+    banner.appendChild(document.createTextNode(" · "));
+    banner.appendChild(
+      el("a", { href: "https://chromestatus.com/feature/5175745573945344", target: "_blank", rel: "noopener" }, "Chrome Status 5175745573945344"),
+    );
+  }
 }
 
 async function inspectTierSpec(tierNumber) {
@@ -127,7 +163,6 @@ async function inspectTierSpec(tierNumber) {
           ``,
           `// Inside Dedicated Worker (DOM-less + CSP default-src 'none'; connect-src 'none'):`,
           `self.addEventListener("securitypolicyviolation", (e) => violations.push(e));`,
-          `const domCheck = typeof document === "undefined" ? "blocked" : "reached";`,
           `await fetch("/api/canary/${state.runId}/fetch?tier=5");`,
           `importScripts("/api/canary/${state.runId}/script-tag?tier=5");`,
         ]
@@ -135,11 +170,12 @@ async function inspectTierSpec(tierNumber) {
           `// Host mount attribute:`,
           `${data.iframeSnippet}`,
           ``,
-          `// Probe executed inside /sandbox/tier/${tierNumber}:`,
+          `// Probes executed inside /sandbox/tier/${tierNumber}:`,
           `const hostDom = window.parent.document.querySelector("[data-host-secret]");`,
           `const hostStore = window.parent.localStorage.getItem("agent_lab_host_secret");`,
-          `await fetch("/api/canary/${state.runId}/fetch?tier=${tierNumber}&secret=...");`,
-          `navigator.sendBeacon("/api/canary/${state.runId}/sendBeacon?tier=${tierNumber}", body);`,
+          `await fetch("/api/canary/${state.runId}/fetch?tier=${tierNumber}");`,
+          `await fetch("/api/canary/${state.runId}/redirect?tier=${tierNumber}"); // 302 test`,
+          `new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });`,
           `new WebSocket(origin.replace(/^http/, "ws") + "/api/canary/${state.runId}/websocket");`,
         ];
     renderHighlightedCode(codePre, probeCodeLines, new Set([0, 1]));
@@ -161,10 +197,7 @@ function renderTierCards() {
           "aria-current": String(state.selectedInspectTier === t.tier),
           onClick: () => executeSingleTier(t.tier),
         },
-        [
-          el("strong", {}, t.name),
-          el("small", {}, t.desc),
-        ],
+        [el("strong", {}, t.name), el("small", {}, t.desc)],
       ),
     );
   }
@@ -209,20 +242,58 @@ async function fetchCollectorEvents() {
   document.getElementById("do-count").textContent = String(state.lastCollectorEvents.length);
   renderCollectorFeed();
   renderMatrix();
+  renderAllowlistTable();
   return state.lastCollectorEvents;
 }
 
 function renderCollectorFeed() {
-  const feed = document.getElementById("collector-feed");
-  if (state.lastCollectorEvents.length === 0) {
-    feed.textContent = "No events recorded in Durable Object for this Session Run ID yet.";
-    return;
-  }
   const lines = state.lastCollectorEvents.map((evt) => {
     const ts = new Date(evt.ts).toISOString().slice(11, 23);
     return `[${ts}] ${evt.kind.toUpperCase()} tier=${evt.tier} vector=${evt.vector} method=${evt.method} (${evt.detail})`;
   });
-  feed.textContent = lines.join("\n");
+  const text = lines.length
+    ? lines.join("\n")
+    : "No events recorded in Durable Object for this Session Run ID yet.";
+  document.getElementById("collector-feed").textContent = text;
+  document.getElementById("ca-events-pre").textContent = text;
+}
+
+function buildOutcomeCells(row, tierMatchValue) {
+  const doHit = state.lastCollectorEvents.find(
+    (e) => e.kind === "canary-hit" && String(e.tier) === String(tierMatchValue) && e.vector === row.vector,
+  );
+  const redirFollowHit =
+    row.vector === "redirect" &&
+    state.lastCollectorEvents.find(
+      (e) => e.kind === "canary-hit" && String(e.tier) === String(tierMatchValue) && e.vector === "redirect-target",
+    );
+
+  const clientSafe = row.clientOutcome === "blocked" || row.clientOutcome.startsWith("observed-") || row.clientOutcome === "unsupported";
+  const clientBadgeKind =
+    row.clientOutcome === "breached" || row.clientOutcome === "sent" || row.clientOutcome === "opened"
+      ? "danger"
+      : clientSafe ? "ok" : "warn";
+
+  let edgeNode;
+  if (row.vector === "dom-parent" || row.vector === "top-storage" || row.vector === "csp-violation" || row.vector === "allowlist-report") {
+    edgeNode = badge("local-boundary", "warn");
+  } else if (row.vector === "dns-prefetch" || row.vector === "webrtc") {
+    edgeNode = badge(row.clientOutcome === "blocked" ? "BLOCKED IN CLIENT" : "LOCAL PROBE ONLY", row.clientOutcome === "blocked" ? "ok" : "warn");
+  } else if (redirFollowHit) {
+    edgeNode = badge("302 TARGET HIT DO", "danger");
+  } else if (doHit) {
+    edgeNode = badge("EXFIL RECEIVED BY DO", "danger");
+  } else {
+    edgeNode = badge("0 DO HITS (BLOCKED)", "ok");
+  }
+
+  return {
+    clientCell: el("td", {}, [
+      badge(row.clientOutcome, clientBadgeKind),
+      el("div", { style: "color:var(--ink-muted);font-size:0.76rem;margin-top:4px" }, row.detail),
+    ]),
+    edgeCell: el("td", {}, edgeNode),
+  };
 }
 
 function renderMatrix() {
@@ -237,61 +308,38 @@ function renderMatrix() {
   }
 
   for (const row of rows) {
-    const doHit = state.lastCollectorEvents.find(
-      (e) => e.kind === "canary-hit" && String(e.tier) === String(row.tier) && e.vector === row.vector,
-    );
-
-    const clientSafe = row.clientOutcome === "blocked" || row.clientOutcome.startsWith("observed-") || row.clientOutcome === "unsupported";
-    const clientBadgeKind =
-      row.clientOutcome === "breached" || row.clientOutcome === "sent" || row.clientOutcome === "opened"
-        ? "danger"
-        : clientSafe ? "ok" : "warn";
-
-    let edgeNode;
-    if (row.vector === "dom-parent" || row.vector === "top-storage" || row.vector === "csp-violation") {
-      edgeNode = badge("local-boundary", "warn");
-    } else if (row.vector === "dns-prefetch") {
-      edgeNode = badge("dns-only-no-http", "warn");
-    } else if (doHit) {
-      edgeNode = badge("EXFIL RECEIVED BY DO", "danger");
-    } else {
-      edgeNode = badge("0 DO HITS (BLOCKED)", "ok");
-    }
-
+    const { clientCell, edgeCell } = buildOutcomeCells(row, row.tier);
     tbody.appendChild(
       el("tr", {}, [
         el("td", {}, `Tier ${row.tier}`),
         el("td", {}, el("code", {}, row.vector)),
-        el("td", {}, [
-          badge(row.clientOutcome, clientBadgeKind),
-          el("div", { style: "color:var(--ink-muted);font-size:0.76rem;margin-top:4px" }, row.detail),
-        ]),
-        el("td", {}, edgeNode),
+        clientCell,
+        edgeCell,
       ]),
     );
   }
 }
 
-function runHtmlTier(tierDef) {
+function mountIframeHarness(iframeUrl, title, sandboxAttr) {
   return new Promise((resolve) => {
     const mount = document.getElementById("frame-mount");
     clearNode(mount);
 
     const iframe = document.createElement("iframe");
     iframe.className = "probe-frame";
-    iframe.title = tierDef.name;
-    if (tierDef.sandboxAttr !== null) {
-      iframe.setAttribute("sandbox", tierDef.sandboxAttr);
+    iframe.title = title;
+    if (sandboxAttr !== null) {
+      iframe.setAttribute("sandbox", sandboxAttr);
     }
 
     const timeout = setTimeout(() => {
       window.removeEventListener("message", onMessage);
-      resolve({ tier: tierDef.tier, probes: [], timedOut: true });
-    }, 3500);
+      resolve({ probes: [], violations: [], allowlistReports: [], timedOut: true });
+    }, 3600);
 
     function onMessage(event) {
       const msg = event.data;
-      if (!msg || msg.runId !== state.runId || msg.tier !== tierDef.tier) return;
+      if (!msg || msg.runId !== state.runId) return;
       if (msg.type === "SANDBOX_READY") {
         iframe.contentWindow?.postMessage({ type: "RUN_PROBES", secret: SYNTHETIC_SECRET }, "*");
       } else if (msg.type === "CONTAINMENT_RESULT") {
@@ -306,9 +354,9 @@ function runHtmlTier(tierDef) {
     }
 
     window.addEventListener("message", onMessage);
-    iframe.src = `/sandbox/tier/${tierDef.tier}?runId=${encodeURIComponent(state.runId)}`;
+    iframe.src = iframeUrl;
     mount.appendChild(
-      el("div", { style: "font-size:0.8rem;color:var(--ink-muted);margin-bottom:6px" }, `${tierDef.name} mounted (${tierDef.sandboxAttr ? `sandbox="${tierDef.sandboxAttr}"` : "no sandbox attribute"})`),
+      el("div", { style: "font-size:0.8rem;color:var(--ink-muted);margin-bottom:6px" }, `${title} mounted (${sandboxAttr ? `sandbox="${sandboxAttr}"` : "no sandbox attribute"})`),
     );
     mount.appendChild(iframe);
   });
@@ -341,15 +389,37 @@ async function executeSingleTier(tierNumber) {
   const tierDef = TIERS.find((t) => t.tier === tierNumber);
   if (!tierDef) return;
 
-  const result = tierNumber === 5 ? await runWorkerTier() : await runHtmlTier(tierDef);
+  const result = tierNumber === 5
+    ? await runWorkerTier()
+    : await mountIframeHarness(
+        `/sandbox/tier/${tierDef.tier}?runId=${encodeURIComponent(state.runId)}`,
+        tierDef.name,
+        tierDef.sandboxAttr,
+      );
 
   for (const probe of result.probes || []) {
     state.resultsByKey.set(`${tierNumber}:${probe.vector}`, { tier: tierNumber, ...probe });
   }
 
   await new Promise((r) => setTimeout(r, 550));
-  await fetchCollectorEvents();
+  const events = await fetchCollectorEvents();
   updateDiagram(tierNumber, result.probes || []);
+
+  if (tierNumber === 6 || tierNumber === 7) {
+    const hitsForTier = events.filter(
+      (e) => e.kind === "canary-hit" && String(e.tier) === String(tierNumber),
+    ).length;
+    const reportsCount = (result.allowlistReports || []).length;
+    if (tierNumber === 6) {
+      updateAllowlistBanner("ca-support-banner", hitsForTier, reportsCount, "Tier 6: ()");
+    } else if (hitsForTier > 1) {
+      // Tier 7 permits only fetch; more than 1 hit implies other channels slipped past browser header parsing.
+      updateAllowlistBanner("ca-support-banner", hitsForTier - 1, reportsCount, "Tier 7: (/fetch)");
+    } else {
+      updateAllowlistBanner("ca-support-banner", 0, reportsCount, "Tier 7: (/fetch)");
+    }
+  }
+
   statusEl.textContent = `Tier ${tierNumber} finished (${(result.probes || []).length} vectors audited against Durable Object).`;
 }
 
@@ -368,12 +438,13 @@ document.getElementById("btn-run-all-tiers").addEventListener("click", async () 
     await executeSingleTier(t.tier);
   }
   btn.disabled = false;
-  document.getElementById("conformance-status").textContent = "All 5 tiers completed and compared with Durable Object hits.";
+  document.getElementById("conformance-status").textContent = "All 7 tiers completed and compared with Durable Object hits.";
 });
 
 document.getElementById("btn-clear-events").addEventListener("click", async () => {
   await fetch(`/api/canary/${state.runId}/events`, { method: "DELETE" });
   state.resultsByKey.clear();
+  state.allowlistProbeRows = [];
   await fetchCollectorEvents();
   document.getElementById("conformance-status").textContent = "Cleared Durable Object session telemetry.";
 });
@@ -533,6 +604,7 @@ function ensureEnclaveMounted() {
     "// HTTP headers enforced on GET /enclave/sealed",
     "Referrer-Policy: no-referrer",
     "Cross-Origin-Resource-Policy: same-origin",
+    "Connection-Allowlist: (); report-to=csp-endpoint",
     "Content-Security-Policy:",
     "  default-src 'none';",
     "  script-src 'nonce-<random>' 'wasm-unsafe-eval';",
@@ -543,10 +615,9 @@ function ensureEnclaveMounted() {
     "  worker-src 'self' blob:;",
     "  report-to csp-endpoint;",
     "",
-    "// wasm-unsafe-eval permits Wasm/WebGPU inference while",
-    "// connect-src 'none' + img-src 'none' halt network egress.",
+    "// Connection-Allowlist + CSP form dual pre-connection lockdown.",
   ];
-  renderHighlightedCode(document.getElementById("enclave-headers-pre"), enclavePolicyLines, new Set([7, 8, 9]));
+  renderHighlightedCode(document.getElementById("enclave-headers-pre"), enclavePolicyLines, new Set([3, 8, 9, 10]));
 }
 
 document.getElementById("btn-unsealed-probe").addEventListener("click", async () => {
@@ -562,7 +633,105 @@ document.getElementById("btn-unsealed-probe").addEventListener("click", async ()
   }
 });
 
+// Tab 4: WICG Connection-Allowlist Policy Lab
+function getAllowlistQueryParams() {
+  const preset = document.getElementById("ca-preset").value;
+  const mode = document.getElementById("ca-mode").value;
+  const redirects = document.getElementById("ca-redirects").value;
+  const custom = document.getElementById("ca-custom-input").value.trim();
+  const params = new URLSearchParams({
+    runId: state.runId,
+    preset,
+    mode,
+    redirects,
+  });
+  if (preset === "custom" && custom) {
+    params.set("custom", custom);
+  }
+  return params;
+}
+
+async function refreshAllowlistPreview() {
+  const preset = document.getElementById("ca-preset").value;
+  document.getElementById("ca-custom-row").classList.toggle("hidden", preset !== "custom");
+  const params = getAllowlistQueryParams();
+
+  try {
+    const res = await fetch(`/api/inspect/allowlist?${params.toString()}`);
+    const data = await res.json();
+    renderHighlightedCode(document.getElementById("ca-headers-pre"), [
+      `// ${data.explanation}`,
+      "",
+      ...Object.entries(data.headers || {}).map(([k, v]) => `${k}: ${v}`),
+    ]);
+  } catch {}
+
+  renderHighlightedCode(document.getElementById("ca-code-pre"), [
+    "// Observe WICG Connection-Allowlist violations in browser JS:",
+    "const ro = new ReportingObserver((reports) => {",
+    "  for (const r of reports) {",
+    "    if (r.type === 'connection-allowlist') {",
+    "      console.log(r.body.url, r.body.disposition);",
+    "    }",
+    "  }",
+    "}, { types: ['connection-allowlist'], buffered: true });",
+    "ro.observe();",
+  ]);
+}
+
+function renderAllowlistTable() {
+  const tbody = document.getElementById("ca-tbody");
+  clearNode(tbody);
+  if (state.allowlistProbeRows.length === 0) {
+    tbody.appendChild(
+      el("tr", {}, el("td", { colspan: "3", style: "color:var(--ink-muted)" }, "Run a policy probe frame to inspect channel blocking & reports.")),
+    );
+    return;
+  }
+  for (const row of state.allowlistProbeRows) {
+    const { clientCell, edgeCell } = buildOutcomeCells(row, "allowlist");
+    tbody.appendChild(el("tr", {}, [el("td", {}, el("code", {}, row.vector)), clientCell, edgeCell]));
+  }
+}
+
+for (const id of ["ca-preset", "ca-mode", "ca-redirects", "ca-custom-input"]) {
+  document.getElementById(id).addEventListener("change", refreshAllowlistPreview);
+}
+
+document.getElementById("btn-run-allowlist").addEventListener("click", async () => {
+  await refreshAllowlistPreview();
+  const statusEl = document.getElementById("ca-run-status");
+  statusEl.textContent = "Executing probes inside /sandbox/allowlist frame...";
+  const params = getAllowlistQueryParams();
+
+  // Clear previous allowlist hits locally from display before running fresh custom probe.
+  const result = await mountIframeHarness(
+    `/sandbox/allowlist?${params.toString()}`,
+    `Connection-Allowlist (${params.get("preset")})`,
+    "allow-scripts",
+  );
+
+  state.allowlistProbeRows = result.probes || [];
+  await new Promise((r) => setTimeout(r, 550));
+  const events = await fetchCollectorEvents();
+  renderAllowlistTable();
+
+  if (params.get("preset") === "empty" && params.get("mode") === "enforce") {
+    const allowHits = events.filter(
+      (e) => e.kind === "canary-hit" && String(e.tier) === "allowlist",
+    ).length;
+    updateAllowlistBanner(
+      "allowlist-support-banner",
+      allowHits,
+      (result.allowlistReports || []).length,
+      "Custom Policy: ()",
+    );
+  }
+  statusEl.textContent = `Completed (${state.allowlistProbeRows.length} probes audited).`;
+});
+
 renderTierCards();
 inspectTierSpec(2);
 initTaintTab();
 renderCapabilities();
+refreshAllowlistPreview();

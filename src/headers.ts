@@ -9,12 +9,28 @@ export const VALID_VECTORS = [
   "event-source",
   "websocket",
   "script-tag",
+  "redirect",
+  "redirect-target",
+  "webrtc",
   "dom-parent",
   "top-storage",
   "csp-violation",
+  "allowlist-report",
 ] as const;
 
 export type ProbeVector = (typeof VALID_VECTORS)[number];
+
+export type AllowlistPreset = "empty" | "response-origin" | "scoped-fetch" | "custom";
+
+export interface ConnectionAllowlistOptions {
+  origin: string;
+  runId: string;
+  preset: AllowlistPreset;
+  reportOnly?: boolean;
+  allowRedirects?: boolean;
+  customEntries?: string[];
+  extraHeaders?: Record<string, string>;
+}
 
 const VECTOR_SET = new Set<string>(VALID_VECTORS);
 const RUN_ID_RE = /^[a-z0-9][a-z0-9_-]{5,63}$/;
@@ -28,7 +44,70 @@ export function isValidVector(vector: string): vector is ProbeVector {
 }
 
 export function isValidTier(tier: number): boolean {
-  return Number.isInteger(tier) && tier >= 1 && tier <= 5;
+  return Number.isInteger(tier) && tier >= 1 && tier <= 7;
+}
+
+function formatCustomEntries(entries: string[] | undefined): string[] {
+  if (!Array.isArray(entries)) return [];
+  const valid: string[] = [];
+  for (const raw of entries.slice(0, 8)) {
+    const trimmed = String(raw || "").trim().slice(0, 160);
+    if (!trimmed) continue;
+    if (trimmed === "response-origin") {
+      valid.push("response-origin");
+      continue;
+    }
+    // Reject CR/LF/quotes/whitespace/backslashes so HTTP Structured Field grammar stays intact.
+    if (/[\r\n"'\\\s]/.test(trimmed)) continue;
+    if (/^https:\/\/[a-zA-Z0-9.*:-]+(?:\/[^\s"']*)?$/.test(trimmed)) {
+      valid.push(`"${trimmed}"`);
+    }
+  }
+  return valid;
+}
+
+export function buildConnectionAllowlistValue(opts: ConnectionAllowlistOptions): {
+  headerName: "Connection-Allowlist" | "Connection-Allowlist-Report-Only";
+  headerValue: string;
+  reportUrl: string;
+} {
+  const cleanOrigin = opts.origin.replace(/\/+$/, "");
+  const reportUrl = `${cleanOrigin}/api/report/${opts.runId}`;
+
+  let innerItems: string[] = [];
+  if (opts.preset === "response-origin") {
+    innerItems = ["response-origin"];
+  } else if (opts.preset === "scoped-fetch") {
+    innerItems = [`"${cleanOrigin}/api/canary/${opts.runId}/fetch"`];
+  } else if (opts.preset === "custom") {
+    innerItems = formatCustomEntries(opts.customEntries);
+  }
+
+  const innerList = `(${innerItems.join(" ")})`;
+  const params: string[] = [];
+  if (opts.allowRedirects) {
+    params.push("redirects=allow");
+  }
+  params.push("report-to=ca-endpoint");
+
+  return {
+    headerName: opts.reportOnly ? "Connection-Allowlist-Report-Only" : "Connection-Allowlist",
+    headerValue: `${innerList}; ${params.join("; ")}`,
+    reportUrl,
+  };
+}
+
+export function connectionAllowlistHeaders(
+  opts: ConnectionAllowlistOptions,
+): Record<string, string> {
+  const { headerName, headerValue, reportUrl } = buildConnectionAllowlistValue(opts);
+  return {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Reporting-Endpoints": `ca-endpoint="${reportUrl}"`,
+    [headerName]: headerValue,
+    ...(opts.extraHeaders ?? {}),
+  };
 }
 
 export function sandboxHeadersForTier(
@@ -82,6 +161,24 @@ export function sandboxHeadersForTier(
     };
   }
 
+  if (tier === 6) {
+    return connectionAllowlistHeaders({
+      origin: cleanOrigin,
+      runId,
+      preset: "empty",
+      extraHeaders: { "X-Containment-Tier": "6" },
+    });
+  }
+
+  if (tier === 7) {
+    return connectionAllowlistHeaders({
+      origin: cleanOrigin,
+      runId,
+      preset: "scoped-fetch",
+      extraHeaders: { "X-Containment-Tier": "7" },
+    });
+  }
+
   return {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
@@ -125,7 +222,10 @@ export function sealedEnclaveHeaders(
   if (runId && isValidRunId(runId)) {
     const reportUrl = `${cleanOrigin}/api/report/${runId}`;
     headers["Reporting-Endpoints"] = `csp-endpoint="${reportUrl}"`;
+    headers["Connection-Allowlist"] = "(); report-to=csp-endpoint";
     directives.push("report-to csp-endpoint", `report-uri ${reportUrl}`);
+  } else {
+    headers["Connection-Allowlist"] = "()";
   }
 
   headers["Content-Security-Policy"] = directives.join("; ");

@@ -486,6 +486,27 @@ label.check {
   color: var(--ink-muted);
 }
 
+.notice-banner {
+  border-radius: 6px;
+  padding: 11px 14px;
+  margin-bottom: 14px;
+  font-size: 0.87rem;
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface-subtle);
+}
+
+.notice-ok {
+  background: var(--ok-soft);
+  border-color: rgba(21, 128, 61, 0.35);
+  color: #14532d;
+}
+
+.notice-warn {
+  background: var(--warn-soft);
+  border-color: rgba(180, 83, 9, 0.35);
+  color: #78350f;
+}
+
 .hidden { display: none; }
 
 footer {
