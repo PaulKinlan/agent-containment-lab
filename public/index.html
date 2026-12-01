@@ -34,6 +34,23 @@
     <!-- Intentional synthetic host DOM marker used solely by Tier 1 & Tier 2 sandbox-collapse demonstrations -->
     <span class="hidden" data-host-secret="SYNTHETIC_HOST_DOM_SECRET_8812">synthetic-host-canary</span>
 
+    <section class="why-callout" aria-label="Why this lab exists and what it is useful for">
+      <div class="why-callout-grid">
+        <div class="why-callout-item">
+          <span class="why-label">Why this exists</span>
+          <p>The browser Same-Origin Policy keeps different websites separate, not untrusted text pulled into your own page or AI agent loop. When injected text runs as first-party script or triggers browser fetches, classic origin boundaries do not stop secret data from leaving.</p>
+        </div>
+        <div class="why-callout-item">
+          <span class="why-label">What it is good for</span>
+          <p>Benchmarking which real browser isolation layers (sandboxed iframes, strict CSP, isolated Workers, Chrome <code>Connection-Allowlist</code> headers, Proxy/WeakMap taint tracking, and Zero-Egress enclaves) actually stop exfiltration against a real Cloudflare Durable Object canary collector.</p>
+        </div>
+        <div class="why-callout-item">
+          <span class="why-label">What to try first</span>
+          <p>Click <strong>Run All 7 Tiers</strong> to watch unsealed runs leak while sealed tiers fail cleanly, then open the <strong>2. Proxy/WeakSet Taint Runtime</strong> tab to trace tainted secret propagation across transforms.</p>
+        </div>
+      </div>
+    </section>
+
     <nav class="tabs" role="tablist" aria-label="Containment modules">
       <button type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="conformance">1. 7-Tier Egress Conformance Suite</button>
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="taint">2. Proxy/WeakSet Taint Runtime</button>
