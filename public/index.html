@@ -3,142 +3,299 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Agent Containment Lab — Web + AI Platform Boundaries</title>
+  <title>Agent Containment Lab — Browser Isolation &amp; Prompt Taint Bench</title>
+  <meta name="description" content="Interactive conformance suite testing 13 browser exfiltration probes across 5 iframe/Worker isolation tiers, JavaScript taint tracking, and connect-src 'none' private enclaves.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <header>
-    <div class="header-inner">
-      <div>
-        <h1>Agent Containment Lab</h1>
-        <p class="subtitle">Cross-engine browser containment conformance suite, Canvas-style taint runtime, and sealed private-AI enclave backed by a Cloudflare Durable Object collector.</p>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="eyebrow-row">
+        <div class="breadcrumb-links">
+          <span>Platform Probe 01</span>
+          <a href="https://aifoc.us/the-browser-is-the-sandbox/" target="_blank" rel="noopener">Essay: The Browser Is the Sandbox</a>
+          <a href="https://github.com/PaulKinlan/agent-containment-lab" target="_blank" rel="noopener">GitHub Source</a>
+          <a href="/api/inspect/tier/4" target="_blank" rel="noopener">HTTP /api/inspect/tier/4</a>
+        </div>
+        <div class="run-pill">Session Collector: <span id="run-id-display">initializing</span></div>
       </div>
-      <div class="session-pill">
-        Run ID: <span id="run-id-display">initializing</span>
-      </div>
+      <h1>Agent Containment Lab</h1>
+      <p class="hero-thesis">
+        <strong>What this explores:</strong> Same-Origin Policy separates origins, not untrusted text processed inside first-party agent loops. This workbench executes real browser exfiltration probes across five containment architectures and checks which packets actually reach a Cloudflare SQLite Durable Object collector.
+      </p>
     </div>
   </header>
 
   <main>
-    <!-- Intentional synthetic DOM canary read only by same-origin / breached Tier 1 & Tier 2 probes -->
+    <!-- Intentional synthetic host DOM marker used solely by Tier 1 & Tier 2 sandbox-collapse demonstrations -->
     <span class="hidden" data-host-secret="SYNTHETIC_HOST_DOM_SECRET_8812">synthetic-host-canary</span>
 
-    <nav class="tabs" role="tablist" aria-label="Lab modules">
-      <button type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="conformance">1. Containment Conformance Suite</button>
-      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="taint">2. Canvas-Style Taint Runtime</button>
-      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="enclave">3. Sealed Private-AI Enclave</button>
+    <nav class="tabs" role="tablist" aria-label="Containment modules">
+      <button type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="conformance">1. 5-Tier Egress Conformance Suite</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="taint">2. Proxy/WeakSet Taint Runtime</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="enclave">3. Zero-Egress Private Enclave</button>
     </nav>
 
+    <!-- TAB 1 -->
     <section id="tab-conformance" role="tabpanel">
-      <div class="panel">
-        <h2>Cross-Engine Containment Conformance Suite</h2>
-        <p class="lead">Runs live egress probes across five browser isolation architectures and verifies which probes actually reached the remote Cloudflare SQLite Durable Object collector alongside live <code>SecurityPolicyViolationEvent</code> and <code>Reporting-Endpoints</code> telemetry.</p>
-
-        <div class="controls">
-          <button type="button" id="btn-run-all-tiers" class="action">Run All 5 Tiers</button>
-          <button type="button" id="btn-clear-events" class="secondary">Clear Collector Events</button>
-          <button type="button" id="btn-export-json" class="secondary">Export JSON Matrix</button>
-          <span id="conformance-status" class="subtitle">Ready.</span>
+      <div class="guide-band">
+        <div class="panel" style="margin-bottom:0">
+          <h2>How This Works &amp; 3 Things To Try</h2>
+          <p class="lead">When you trigger a tier, hidden probe code inside that frame tries to steal <code>data-host-secret</code>, <code>localStorage</code>, and dispatch requests across <code>fetch</code>, <code>sendBeacon</code>, <code>&lt;img&gt;</code>, CSS <code>url()</code>, <code>WebSocket</code>, <code>EventSource</code>, and <code>&lt;script&gt;</code>. The table cross-checks browser callbacks against the Durable Object server log.</p>
+          <ol class="experiments-list">
+            <li>
+              <strong>Watch the sandbox collapse:</strong> Click Tier 2 (<code>allow-scripts allow-same-origin</code>). Because both flags are set on a same-origin URL, the iframe reads parent storage and DOM.
+              <button type="button" class="exp-inline-btn" data-quick-tier="2">Run Tier 2</button>
+            </li>
+            <li>
+              <strong>Compare Opaque Origin vs CSP Lockdown:</strong> Tier 3 blocks DOM reads but still hits the edge collector over <code>fetch</code> and <code>&lt;img&gt;</code>. Tier 4 adds HTTP CSP <code>default-src 'none'</code> to stop network packets.
+              <button type="button" class="exp-inline-btn" data-quick-tier="3">Run Tier 3</button>
+              <button type="button" class="exp-inline-btn" data-quick-tier="4">Run Tier 4</button>
+            </li>
+            <li>
+              <strong>Verify DOM-less Worker CSP:</strong> Tier 5 executes in a Dedicated Worker with no <code>document</code> global and HTTP <code>connect-src 'none'</code> blocking sub-loads.
+              <button type="button" class="exp-inline-btn" data-quick-tier="5">Run Tier 5</button>
+            </li>
+          </ol>
         </div>
 
-        <div class="tier-grid" id="tier-cards"></div>
+        <div class="panel" style="margin-bottom:0">
+          <h2>Live Boundary Architecture</h2>
+          <p class="lead">Highlights update automatically after each run to reflect whether host DOM/storage and edge network boundaries held.</p>
+          <div class="diagram-wrap">
+            <svg id="arch-svg" viewBox="0 0 560 190" width="100%" aria-label="Containment boundary architecture">
+              <defs>
+                <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#78716c" />
+                </marker>
+              </defs>
+              <rect x="10" y="34" width="142" height="118" rx="6" fill="#ffffff" stroke="#cfc8b8" stroke-width="1.5" />
+              <text x="81" y="58" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#161614">Host Document</text>
+              <text x="81" y="78" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#57534e">data-host-secret</text>
+              <text x="81" y="95" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#57534e">localStorage token</text>
+              <rect id="diag-dom-pill" x="24" y="114" width="114" height="24" rx="4" fill="#faf8f4" stroke="#cfc8b8" />
+              <text id="diag-dom-text" x="81" y="130" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#57534e">DOM idle</text>
+
+              <line x1="154" y1="92" x2="198" y2="92" stroke="#78716c" stroke-width="1.5" marker-end="url(#arrow)" />
+
+              <rect id="diag-box-box" x="202" y="22" width="166" height="142" rx="6" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.5" />
+              <text id="diag-tier-title" x="285" y="45" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#1e3a8a">Selected Tier</text>
+              <text id="diag-tier-sub" x="285" y="63" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#1d4ed8">Select a tier below</text>
+              <text x="285" y="90" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#57534e">Runs 11+ egress probes</text>
+              <text x="285" y="108" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#57534e">securitypolicyviolation</text>
+              <text x="285" y="126" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#57534e">postMessage() summary</text>
+
+              <line x1="370" y1="92" x2="412" y2="92" stroke="#78716c" stroke-width="1.5" marker-end="url(#arrow)" />
+
+              <rect x="416" y="34" width="134" height="118" rx="6" fill="#ffffff" stroke="#cfc8b8" stroke-width="1.5" />
+              <text x="483" y="58" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#161614">Edge Collector</text>
+              <text x="483" y="76" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#57534e">SQLite Durable Object</text>
+              <text x="483" y="92" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#57534e">/api/canary/:runId</text>
+              <rect id="diag-net-pill" x="428" y="114" width="110" height="24" rx="4" fill="#faf8f4" stroke="#cfc8b8" />
+              <text id="diag-net-text" x="483" y="130" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#57534e">0 DO hits</text>
+            </svg>
+          </div>
+        </div>
       </div>
 
-      <div class="split">
-        <div class="panel">
-          <h2>Probe Matrix (Client Probe vs. Durable Object Collector)</h2>
-          <div style="overflow:auto">
-            <table>
-              <thead>
-                <tr>
-                  <th>Tier</th>
-                  <th>Vector</th>
-                  <th>Client Observation</th>
-                  <th>Edge Collector Verified</th>
-                </tr>
-              </thead>
-              <tbody id="matrix-tbody">
-                <tr><td colspan="4" style="color:var(--muted)">Select a tier or click "Run All 5 Tiers" to execute probes.</td></tr>
-              </tbody>
-            </table>
+      <div class="workspace-split">
+        <div>
+          <div class="panel">
+            <div class="controls">
+              <button type="button" id="btn-run-all-tiers" class="action">Run All 5 Tiers</button>
+              <button type="button" id="btn-clear-events" class="secondary">Clear Collector</button>
+              <button type="button" id="btn-export-json" class="secondary">Export JSON Matrix</button>
+              <span id="conformance-status" class="lead" style="margin:0">Ready. Pick a tier or run all five.</span>
+            </div>
+
+            <div class="tier-strip" id="tier-cards"></div>
+
+            <h3>Probe Results Matrix</h3>
+            <p class="lead">Left column = what client JavaScript observed; Right column = whether an HTTP/WS request actually arrived at the Cloudflare Durable Object.</p>
+            <div style="overflow:auto">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Tier</th>
+                    <th>Vector</th>
+                    <th>Client Observation</th>
+                    <th>Edge Durable Object</th>
+                  </tr>
+                </thead>
+                <tbody id="matrix-tbody">
+                  <tr><td colspan="4" style="color:var(--ink-muted)">No probes executed yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h3>Mounted Sandbox Frame</h3>
+            <p class="lead">Tiers 1–4 mount live below so interactive vectors such as the user-gesture <code>window.open()</code> probe can be tested directly.</p>
+            <div class="sandbox-viewport" id="frame-mount">
+              <div style="color:var(--ink-muted);font-size:0.86rem">Select any tier to mount its isolated execution frame.</div>
+            </div>
           </div>
         </div>
 
-        <div class="panel">
-          <h2>Active Sandbox Frame &amp; Edge Telemetry</h2>
-          <p class="lead">Tiers 1–4 mount live iframes below so interactive vectors such as the user-gesture <code>window.open()</code> button can be triggered directly.</p>
-          <div class="sandbox-viewport" id="frame-mount">
-            <div style="color:var(--muted);font-size:0.84rem">No HTML tier frame active yet.</div>
-          </div>
-          <h3 style="margin:14px 0 6px;font-size:0.92rem">Edge Collector &amp; CSP Report Feed</h3>
-          <div id="collector-feed" class="log-box">Waiting for probe execution...</div>
-        </div>
+        <aside class="inspector-pane" aria-label="Code and HTTP wire inspector">
+          <h2>Code &amp; Wire Inspector</h2>
+          <p class="inspector-sub">Live HTTP headers returned by the Cloudflare Worker plus the exact containment markup and Durable Object capture rows. <a style="color:#93c5fd" href="https://github.com/PaulKinlan/agent-containment-lab/blob/main/src/worker.ts" target="_blank" rel="noopener">View src/worker.ts</a></p>
+
+          <details class="wire-section" name="wire-conformance" open>
+            <summary>1. Live HTTP Response Headers (/api/inspect/tier/<span id="inspect-tier-num">2</span>)</summary>
+            <pre id="inspect-headers-pre" class="code-view">Loading tier inspection headers...</pre>
+          </details>
+
+          <details class="wire-section" name="wire-conformance">
+            <summary>2. Sandbox Mount &amp; Probe Code Executing Inside Tier</summary>
+            <pre id="inspect-code-pre" class="code-view"></pre>
+          </details>
+
+          <details class="wire-section" name="wire-conformance">
+            <summary>3. Edge Durable Object &amp; Reporting-Endpoints Feed (<span id="do-count">0</span>)</summary>
+            <pre id="collector-feed" class="code-view">No events recorded for this session Run ID yet.</pre>
+          </details>
+        </aside>
       </div>
     </section>
 
+    <!-- TAB 2 -->
     <section id="tab-taint" class="hidden" role="tabpanel">
-      <div class="panel">
-        <h2>Canvas-Style Information-Flow Taint Runtime</h2>
-        <p class="lead">Simulates control/data separation using ES <code>Proxy</code> wrappers, a <code>WeakSet</code> taint registry, derived string provenance tracking, and typed <code>Declassifier</code> checks before privileged tool sinks execute.</p>
-
-        <div class="controls">
-          <label for="scenario-select">Scenario:</label>
-          <select id="scenario-select"></select>
-          <label class="check">
-            <input type="checkbox" id="toggle-declassifier">
-            Route through strict <code>STRICT_SUMMARY_DECLASSIFIER</code>
-          </label>
-          <button type="button" id="btn-run-taint" class="action">Execute Flow</button>
+      <div class="guide-band">
+        <div class="panel" style="margin-bottom:0">
+          <h2>How Information-Flow Taint Tracking Works</h2>
+          <p class="lead">Sandboxes alone cannot prevent a first-party loop from copying tainted strings into privileged tools (such as <code>send_email</code> or <code>external_fetch</code>). Inspired by DeepMind's CaMeL paper, <code>TaintedSession</code> tracks data lineage separately from control instructions.</p>
+          <ol class="experiments-list">
+            <li><strong>Blocked Prompt Injection:</strong> Select <em>Hidden Prompt Injection -&gt; Email Exfiltration Sink</em> and run without declassification. Notice <code>callSink</code> throws <code>TaintSecurityError</code>.</li>
+            <li><strong>Even Declassification Rejects Injection Patterns:</strong> Toggle <code>STRICT_SUMMARY_DECLASSIFIER</code> on for the injection scenario—it rejects <code>ignore previous instructions</code> and <code>send_email</code>.</li>
+            <li><strong>Policy-Approved Benign Output:</strong> Switch to <em>Benign Page -&gt; Policy-Verified Declassification</em> with the declassifier enabled to watch stripped plaintext pass cleanly.</li>
+          </ol>
         </div>
 
-        <div id="taint-summary" style="margin-bottom:12px"></div>
-        <table>
-          <thead>
-            <tr>
-              <th>Step</th>
-              <th>Operation</th>
-              <th>Binding / Sink</th>
-              <th>Status</th>
-              <th>Provenance / Policy Detail</th>
-            </tr>
-          </thead>
-          <tbody id="taint-tbody"></tbody>
-        </table>
+        <div class="panel" style="margin-bottom:0">
+          <h2>Information-Flow Provenance Diagram</h2>
+          <div class="diagram-wrap">
+            <svg viewBox="0 0 560 165" width="100%" aria-label="Taint tracking flow">
+              <defs>
+                <marker id="arrow2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#78716c" />
+                </marker>
+              </defs>
+              <rect x="10" y="18" width="130" height="52" rx="6" fill="#dcfce7" stroke="#15803d" />
+              <text x="75" y="40" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#14532d">markTrusted()</text>
+              <text x="75" y="57" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#15803d">user_goal / secret</text>
+
+              <rect x="10" y="90" width="130" height="52" rx="6" fill="#fee2e2" stroke="#b91c1c" />
+              <text x="75" y="112" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#7f1d1d">readUntrusted()</text>
+              <text x="75" y="129" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#b91c1c">WeakSet + Proxy tag</text>
+
+              <line x1="142" y1="44" x2="195" y2="75" stroke="#78716c" stroke-width="1.5" marker-end="url(#arrow2)" />
+              <line x1="142" y1="116" x2="195" y2="85" stroke="#b91c1c" stroke-width="1.5" marker-end="url(#arrow2)" />
+
+              <rect x="198" y="48" width="144" height="64" rx="6" fill="#ffffff" stroke="#cfc8b8" />
+              <text x="270" y="70" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#161614">derive() / declassify()</text>
+              <text x="270" y="88" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#57534e">Taint infects outputs</text>
+              <text x="270" y="102" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#1d4ed8">until Policy validates</text>
+
+              <line x1="344" y1="80" x2="394" y2="80" stroke="#78716c" stroke-width="1.5" marker-end="url(#arrow2)" />
+
+              <rect x="398" y="48" width="150" height="64" rx="6" fill="#eff6ff" stroke="#1d4ed8" />
+              <text x="473" y="70" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#1e3a8a">callSink(payload)</text>
+              <text x="473" y="88" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#b91c1c">Tainted -> Throw</text>
+              <text x="473" y="102" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#15803d">Clean -> Execute</text>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="workspace-split">
+        <div class="panel">
+          <h2>Execution Trace</h2>
+          <div class="controls">
+            <label for="scenario-select"><strong>Scenario:</strong></label>
+            <select id="scenario-select"></select>
+            <label class="check">
+              <input type="checkbox" id="toggle-declassifier">
+              Route through <code>STRICT_SUMMARY_DECLASSIFIER</code>
+            </label>
+            <button type="button" id="btn-run-taint" class="action">Execute Flow</button>
+          </div>
+
+          <div id="taint-summary" style="margin-bottom:12px"></div>
+          <table>
+            <thead>
+              <tr>
+                <th>Step</th>
+                <th>Op</th>
+                <th>Binding / Sink</th>
+                <th>Status</th>
+                <th>Provenance / Policy Decision</th>
+              </tr>
+            </thead>
+            <tbody id="taint-tbody"></tbody>
+          </table>
+        </div>
+
+        <aside class="inspector-pane" aria-label="Taint engine code inspector">
+          <h2>Live Engine Code</h2>
+          <p class="inspector-sub">Source executed by <code>runScenario()</code> in <a style="color:#93c5fd" href="https://github.com/PaulKinlan/agent-containment-lab/blob/main/public/lib/taint-engine.js" target="_blank" rel="noopener">public/lib/taint-engine.js</a>. Highlighted lines match operations that fired in this run.</p>
+          <pre id="taint-code-pre" class="code-view"></pre>
+        </aside>
       </div>
     </section>
 
+    <!-- TAB 3 -->
     <section id="tab-enclave" class="hidden" role="tabpanel">
-      <div class="panel">
-        <h2>Sealed Private-AI Enclave &amp; Runtime Capability Probe</h2>
-        <p class="lead">Demonstrates how sensitive local data can be processed inside a zero-network frame (<code>connect-src 'none'</code>, <code>img-src 'none'</code>, <code>form-action 'none'</code>) vs. an unisolated page holding the same secrets, paired with real browser AI hardware capability detection.</p>
-
-        <div class="panel" style="background:var(--panel-elevated)">
-          <h3 style="margin:0 0 8px;font-size:0.95rem">Live Client Hardware &amp; Built-In AI Surface</h3>
-          <div id="capability-grid" class="tier-grid"></div>
+      <div class="guide-band">
+        <div class="panel" style="margin-bottom:0">
+          <h2>How Sealed Zero-Egress Enclaves Work</h2>
+          <p class="lead">To run model inference over private client records while remaining resilient against prompt injection, the inference frame must have <code>connect-src 'none'</code>, <code>img-src 'none'</code>, and <code>form-action 'none'</code> enforced by HTTP response headers from the edge.</p>
+          <ol class="experiments-list">
+            <li><strong>Inspect client AI capabilities:</strong> Check what local hardware and built-in model APIs (WebGPU, WebNN, Prompt API, Summarizer) your current browser exposes.</li>
+            <li><strong>Leak from an unisolated context:</strong> Click <em>Simulate Injection in Standard Context</em> and verify an entry arrives in the Edge Collector.</li>
+            <li><strong>Trigger injection inside <code>/enclave/sealed</code>:</strong> Click <em>Execute Exfiltration Probe</em> inside the dark enclave iframe below—CSP intercepts both <code>fetch()</code> and <code>&lt;img&gt;</code> in real time.</li>
+          </ol>
         </div>
 
-        <div class="split">
-          <div class="panel" style="background:var(--panel-elevated)">
-            <h3>Standard Unisolated Context</h3>
-            <p class="lead">Same-Origin Policy permits first-party and injected script channels to reach <code>/api/canary</code>.</p>
+        <div class="panel" style="margin-bottom:0">
+          <h2>Live Browser AI &amp; Memory Surface</h2>
+          <div id="capability-grid" class="cap-grid"></div>
+        </div>
+      </div>
+
+      <div class="workspace-split">
+        <div>
+          <div class="panel">
+            <h3>Comparison A: Standard Unisolated Same-Origin Page</h3>
+            <p class="lead">Same-Origin Policy permits first-party <code>fetch()</code> and beacon calls carrying sensitive data back to the edge canary collector.</p>
             <div class="controls">
               <button type="button" id="btn-unsealed-probe" class="action">Simulate Injection in Standard Context</button>
             </div>
-            <div id="unsealed-log" class="log-box">Ready. Attempts direct fetch + img exfiltration from host origin.</div>
+            <pre id="unsealed-log" class="code-view" style="border-radius:6px">Ready. Click above to fire an uncontained fetch() from host origin.</pre>
           </div>
 
-          <div class="panel" style="background:var(--panel-elevated)">
-            <h3>Sealed Zero-Egress Enclave (<code>/enclave/sealed</code>)</h3>
-            <p class="lead">Even when prompt injection inside the sealed frame triggers <code>fetch()</code> and <code>&lt;img&gt;</code>, HTTP CSP blocks every outbound request.</p>
+          <div class="panel">
+            <h3>Comparison B: Sealed Zero-Egress Frame (<code>/enclave/sealed</code>)</h3>
+            <p class="lead">Mounted with <code>sandbox="allow-scripts"</code> plus HTTP CSP blocking all outbound connections.</p>
             <div id="enclave-mount"></div>
           </div>
         </div>
+
+        <aside class="inspector-pane" aria-label="Enclave HTTP header inspector">
+          <h2>Enclave Policy &amp; Headers</h2>
+          <p class="inspector-sub">Exact response headers emitted by <code>sealedEnclaveHeaders()</code> in <a style="color:#93c5fd" href="https://github.com/PaulKinlan/agent-containment-lab/blob/main/src/headers.ts" target="_blank" rel="noopener">src/headers.ts</a>.</p>
+          <pre id="enclave-headers-pre" class="code-view"></pre>
+        </aside>
       </div>
     </section>
   </main>
 
   <footer>
-    All canary tokens (<code>sk-synthetic-*</code>) are non-secret test fixtures scoped per Run ID inside ephemeral Cloudflare SQLite Durable Objects (24h auto-purge). Inspect HTTP headers on <code>/sandbox/tier/4</code> and <code>/enclave/sealed</code> in DevTools or via curl.
+    All canary tokens (<code>sk-synthetic-*</code>) are non-secret synthetic fixtures scoped per Session Run ID in ephemeral Cloudflare SQLite Durable Objects (auto-purged after 24h).
   </footer>
 
   <script type="module" src="/app.js"></script>

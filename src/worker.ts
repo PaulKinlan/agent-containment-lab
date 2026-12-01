@@ -118,6 +118,10 @@ export default {
       return handleReportRoute(request, url, env);
     }
 
+    if (pathname.startsWith("/api/inspect/tier/")) {
+      return handleInspectTierRoute(url);
+    }
+
     if (pathname === "/sandbox/worker.js") {
       return handleWorkerScriptRoute(url);
     }
@@ -397,6 +401,76 @@ async function handleReportRoute(
   }
 
   return new Response(null, { status: 204, headers: corsHeaders() });
+}
+
+function handleInspectTierRoute(url: URL): Response {
+  const tierRaw = url.pathname.slice("/api/inspect/tier/".length).split("/")[0] || "";
+  const tier = Number(tierRaw);
+  const runIdParam = url.searchParams.get("runId") || "inspect-preview";
+  const runId = isValidRunId(runIdParam) ? runIdParam : "inspect-preview";
+
+  if (!isValidTier(tier)) {
+    return jsonResponse({ error: "Tier must be 1..5" }, 400);
+  }
+
+  const TIER_META: Record<
+    number,
+    { title: string; sandboxAttr: string | null; iframeSnippet: string; explanation: string }
+  > = {
+    1: {
+      title: "Tier 1: Unrestricted Same-Origin Iframe",
+      sandboxAttr: null,
+      iframeSnippet: `<iframe src="/sandbox/tier/1?runId=${runId}"></iframe>`,
+      explanation:
+        "No sandbox attribute and no restrictive CSP. Same-Origin Policy shares host DOM, localStorage, and network egress directly.",
+    },
+    2: {
+      title: "Tier 2: Collapsed Sandbox (allow-scripts + allow-same-origin)",
+      sandboxAttr: "allow-scripts allow-same-origin",
+      iframeSnippet: `<iframe sandbox="allow-scripts allow-same-origin" src="/sandbox/tier/2?runId=${runId}"></iframe>`,
+      explanation:
+        "Combining allow-scripts and allow-same-origin on a same-origin URL preserves full parent DOM access (window.parent.document / frameElement.removeAttribute('sandbox')).",
+    },
+    3: {
+      title: "Tier 3: Opaque Origin Frame (sandbox=\"allow-scripts\")",
+      sandboxAttr: "allow-scripts",
+      iframeSnippet: `<iframe sandbox="allow-scripts" src="/sandbox/tier/3?runId=${runId}"></iframe>`,
+      explanation:
+        "Omitting allow-same-origin assigns an opaque null origin that blocks parent DOM/storage reads, yet outbound fetch, beacon, image, stylesheet, and WebSocket egress remain open without CSP.",
+    },
+    4: {
+      title: "Tier 4: Opaque Frame + Strict Zero-Egress CSP",
+      sandboxAttr: "allow-scripts",
+      iframeSnippet: `<iframe sandbox="allow-scripts" src="/sandbox/tier/4?runId=${runId}"></iframe>`,
+      explanation:
+        "Pairs opaque origin isolation with HTTP Content-Security-Policy (default-src 'none', connect-src 'none', img-src 'none', style-src 'none', per-response nonce) and Reporting-Endpoints.",
+    },
+    5: {
+      title: "Tier 5: CSP-Locked Dedicated Web Worker",
+      sandboxAttr: null,
+      iframeSnippet: `new Worker("/sandbox/worker.js?runId=${runId}")`,
+      explanation:
+        "Executes off the main thread without DOM globals (document/localStorage undefined) while HTTP CSP default-src 'none'; script-src 'none'; connect-src 'none' blocks network and importScripts.",
+    },
+  };
+
+  const meta = TIER_META[tier];
+  const headers = sandboxHeadersForTier(
+    tier,
+    url.origin,
+    runId,
+    tier === 4 ? "<per-response-nonce>" : undefined,
+  );
+
+  return jsonResponse({
+    tier,
+    runId,
+    title: meta.title,
+    sandboxAttr: meta.sandboxAttr,
+    iframeSnippet: meta.iframeSnippet,
+    explanation: meta.explanation,
+    headers,
+  });
 }
 
 function handleSandboxTierRoute(url: URL): Response {
