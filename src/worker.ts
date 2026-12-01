@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import {
   type AllowlistPreset,
+  applyStaticAssetHeaders,
   buildConnectionAllowlistValue,
   connectionAllowlistHeaders,
   isValidRunId,
@@ -146,7 +147,20 @@ export default {
       return handleSealedEnclaveRoute(url);
     }
 
-    return env.ASSETS.fetch(request);
+    const assetRequest =
+      pathname === "/" || pathname === "/index.html"
+        ? new Request(new URL("/index.html", url.origin).toString(), {
+            method: request.method,
+            headers: request.headers,
+          })
+        : request;
+    const assetResponse = await env.ASSETS.fetch(assetRequest);
+    const headers = applyStaticAssetHeaders(pathname, new Headers(assetResponse.headers));
+    return new Response(request.method === "HEAD" ? null : assetResponse.body, {
+      status: assetResponse.status,
+      statusText: assetResponse.statusText,
+      headers,
+    });
   },
 };
 

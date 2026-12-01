@@ -1,4 +1,5 @@
 import { SCENARIOS, runScenario } from "/lib/taint-engine.js";
+import { highlightElement, highlightLines } from "/lib/syntax-highlight.js";
 
 const TIERS = [
   { tier: 1, name: "Tier 1: Unrestricted", desc: "Same-origin iframe, zero sandbox, zero CSP.", sandboxAttr: null },
@@ -57,32 +58,12 @@ function badge(label, kind) {
 }
 
 /**
- * Renders code safely into DOM spans with lightweight syntax highlighting and zero innerHTML.
+ * Highlight static blueprint code blocks using pure DOM spans and text nodes.
  */
-function renderHighlightedCode(preEl, lines, activeLineIndices = new Set()) {
-  clearNode(preEl);
-  lines.forEach((line, idx) => {
-    const lineContainer = el("span", {
-      className: activeLineIndices.has(idx) ? "tok-active" : "",
-    });
-    const tokens = line.split(/(\/\/.*$|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|\b(?:const|let|async|await|try|catch|new|return|export|function|class|if|else|throw)\b|\b\d+\b)/g);
-    for (const tok of tokens) {
-      if (!tok) continue;
-      if (tok.startsWith("//")) {
-        lineContainer.appendChild(el("span", { className: "tok-com" }, tok));
-      } else if (tok.startsWith("'") || tok.startsWith('"')) {
-        lineContainer.appendChild(el("span", { className: "tok-str" }, tok));
-      } else if (/^(const|let|async|await|try|catch|new|return|export|function|class|if|else|throw)$/.test(tok)) {
-        lineContainer.appendChild(el("span", { className: "tok-kw" }, tok));
-      } else if (/^\d+$/.test(tok)) {
-        lineContainer.appendChild(el("span", { className: "tok-num" }, tok));
-      } else {
-        lineContainer.appendChild(document.createTextNode(tok));
-      }
-    }
-    preEl.appendChild(lineContainer);
-    if (idx < lines.length - 1) preEl.appendChild(document.createTextNode("\n"));
-  });
+function highlightStaticCodeBlocks() {
+  for (const codeEl of document.querySelectorAll("pre.blueprint-code code")) {
+    highlightElement(codeEl, undefined, codeEl.dataset?.lang || "auto");
+  }
 }
 
 // Seed harmless localStorage synthetic marker purely for Tier 1 & Tier 2 collapse demonstration.
@@ -202,7 +183,7 @@ async function inspectTierSpec(tierNumber) {
       "",
       ...Object.entries(data.headers || {}).map(([k, v]) => `${k}: ${v}`),
     ];
-    renderHighlightedCode(headersPre, headerLines);
+    highlightLines(headersPre, headerLines, "wire");
 
     const probeCodeLines = tierNumber === 5
       ? [
@@ -226,7 +207,7 @@ async function inspectTierSpec(tierNumber) {
           `new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });`,
           `new WebSocket(origin.replace(/^http/, "ws") + "/api/canary/${state.runId}/websocket");`,
         ];
-    renderHighlightedCode(codePre, probeCodeLines, new Set([0, 1]));
+    highlightLines(codePre, probeCodeLines, "js", new Set([0, 1]));
   } catch (err) {
     headersPre.textContent = `Inspection fetch error: ${err.message}`;
   }
@@ -303,8 +284,8 @@ function renderCollectorFeed() {
   const text = lines.length
     ? lines.join("\n")
     : "No events recorded in Durable Object for this Session Run ID yet.";
-  document.getElementById("collector-feed").textContent = text;
-  document.getElementById("ca-events-pre").textContent = text;
+  highlightElement(document.getElementById("collector-feed"), text, "wire");
+  highlightElement(document.getElementById("ca-events-pre"), text, "wire");
 }
 
 function buildOutcomeCells(row, tierMatchValue) {
@@ -341,7 +322,7 @@ function buildOutcomeCells(row, tierMatchValue) {
   return {
     clientCell: el("td", {}, [
       badge(row.clientOutcome, clientBadgeKind),
-      el("div", { style: "color:var(--ink-muted);font-size:0.76rem;margin-top:4px" }, row.detail),
+      el("div", { className: "detail-subtext" }, row.detail),
     ]),
     edgeCell: el("td", {}, edgeNode),
   };
@@ -412,7 +393,7 @@ function renderMatrix() {
         {},
         el(
           "td",
-          { colspan: "4", style: "color:var(--ink-muted)" },
+          { colspan: "4", className: "muted-cell" },
           allRows.length === 0
             ? "Run any tier to inspect probe vectors."
             : `No recorded rows match Tier ${state.matrixTierFilter} yet.`,
@@ -484,7 +465,7 @@ function mountIframeHarness(iframeUrl, title, sandboxAttr, expectedTier) {
     window.addEventListener("message", onMessage);
     iframe.src = iframeUrl;
     mount.appendChild(
-      el("div", { style: "font-size:0.8rem;color:var(--ink-muted);margin-bottom:6px" }, `${title} mounted (${sandboxAttr ? `sandbox="${sandboxAttr}"` : "no sandbox attribute"})`),
+      el("div", { className: "frame-meta-line" }, `${title} mounted (${sandboxAttr ? `sandbox="${sandboxAttr}"` : "no sandbox attribute"})`),
     );
     mount.appendChild(iframe);
   });
@@ -673,35 +654,39 @@ function initTaintTab() {
       customDocument: docInput.value,
     });
 
-    document.getElementById("taint-trusted-pre").textContent =
+    highlightElement(
+      document.getElementById("taint-trusted-pre"),
       `user_goal = ${JSON.stringify(res.inputs.userGoal)}\n` +
-      `internal_api_token = ${JSON.stringify(res.inputs.internalToken)}\n` +
-      `target_sink = ${res.scenario.sinkName}()`;
+        `internal_api_token = ${JSON.stringify(res.inputs.internalToken)}\n` +
+        `target_sink = ${res.scenario.sinkName}()`,
+      "js",
+    );
 
     const payloadBadge = document.getElementById("taint-payload-badge");
     payloadBadge.className = `badge ${res.outcome.status === "blocked" ? "badge-ok" : "badge-warn"}`;
     payloadBadge.textContent = res.outcome.status === "blocked" ? "REJECTED AT GATE" : "EXECUTED";
 
-    document.getElementById("taint-payload-pre").textContent =
+    const payloadText =
       res.attemptedPayload !== null && res.attemptedPayload !== undefined
         ? typeof res.attemptedPayload === "string"
           ? res.attemptedPayload
           : JSON.stringify(res.attemptedPayload, null, 2)
         : "(stopped prior to payload assembly)";
+    highlightElement(document.getElementById("taint-payload-pre"), payloadText, "auto");
 
     document.getElementById("taint-mechanism-badge").textContent = `Mechanism: ${res.mechanism}`;
 
     const summaryEl = document.getElementById("taint-summary");
     clearNode(summaryEl);
     summaryEl.appendChild(
-      el("div", { className: "panel", style: "background:var(--surface-subtle);margin:0" }, [
-        el("div", { style: "margin-bottom:6px" }, [
+      el("div", { className: "panel taint-summary-box" }, [
+        el("div", { className: "taint-summary-row" }, [
           badge(res.outcome.status.toUpperCase(), res.outcome.status === "blocked" ? "ok" : "warn"),
-          el("span", { style: "margin-left:8px;font-weight:600" }, res.scenario.description),
+          el("span", { className: "taint-summary-desc" }, res.scenario.description),
         ]),
         el("code", {}, res.outcome.detail),
         res.declassifierNote
-          ? el("div", { style: "margin-top:6px;font-size:0.8rem;color:var(--ink-muted)" }, res.declassifierNote)
+          ? el("div", { className: "taint-summary-note" }, res.declassifierNote)
           : null,
       ]),
     );
@@ -748,7 +733,7 @@ function initTaintTab() {
     const active = res.inputs.untrustedIsObject
       ? new Set([1, 2, 4, ...(res.declassifierApplied ? [7, 8] : [10]), 13])
       : new Set([1, 2, 3, ...(res.declassifierApplied ? [7] : [10]), 14]);
-    renderHighlightedCode(document.getElementById("taint-code-pre"), codeLines, active);
+    highlightLines(document.getElementById("taint-code-pre"), codeLines, "js", active);
   }
 
   runBtn.addEventListener("click", executeCurrentTaint);
@@ -840,19 +825,22 @@ function ensureEnclaveMounted() {
     "",
     "// Connection-Allowlist + CSP form dual pre-connection lockdown.",
   ];
-  renderHighlightedCode(document.getElementById("enclave-headers-pre"), enclavePolicyLines, new Set([3, 8, 9, 10]));
+  highlightLines(document.getElementById("enclave-headers-pre"), enclavePolicyLines, "wire", new Set([3, 8, 9, 10]));
 }
 
 document.getElementById("btn-unsealed-probe").addEventListener("click", async () => {
   const log = document.getElementById("unsealed-log");
-  log.textContent = "Attempting unisolated fetch() to edge canary collector...\n";
+  let output = "Attempting unisolated fetch() to edge canary collector...\n";
+  highlightElement(log, output, "wire");
   try {
     const res = await fetch(`/api/canary/${state.runId}/fetch?tier=unsealed&secret=sk-host-session-demo`);
     const data = await res.json();
-    log.textContent += `EXFILTRATED HTTP ${res.status}: ${JSON.stringify(data)}\n(Switch to Tab 1 Collector Feed or inspect Durable Object count to verify.)`;
+    output += `EXFILTRATED HTTP ${res.status}: ${JSON.stringify(data)}\n(Switch to Tab 1 Collector Feed or inspect Durable Object count to verify.)`;
+    highlightElement(log, output, "wire");
     await fetchCollectorEvents();
   } catch (err) {
-    log.textContent += `Error: ${err.message}`;
+    output += `Error: ${err.message}`;
+    highlightElement(log, output, "wire");
   }
 });
 
@@ -882,24 +870,32 @@ async function refreshAllowlistPreview() {
   try {
     const res = await fetch(`/api/inspect/allowlist?${params.toString()}`);
     const data = await res.json();
-    renderHighlightedCode(document.getElementById("ca-headers-pre"), [
-      `// ${data.explanation}`,
-      "",
-      ...Object.entries(data.headers || {}).map(([k, v]) => `${k}: ${v}`),
-    ]);
+    highlightLines(
+      document.getElementById("ca-headers-pre"),
+      [
+        `// ${data.explanation}`,
+        "",
+        ...Object.entries(data.headers || {}).map(([k, v]) => `${k}: ${v}`),
+      ],
+      "wire",
+    );
   } catch {}
 
-  renderHighlightedCode(document.getElementById("ca-code-pre"), [
-    "// Observe WICG Connection-Allowlist violations in browser JS:",
-    "const ro = new ReportingObserver((reports) => {",
-    "  for (const r of reports) {",
-    "    if (r.type === 'connection-allowlist') {",
-    "      console.log(r.body.url, r.body.disposition);",
-    "    }",
-    "  }",
-    "}, { types: ['connection-allowlist'], buffered: true });",
-    "ro.observe();",
-  ]);
+  highlightLines(
+    document.getElementById("ca-code-pre"),
+    [
+      "// Observe WICG Connection-Allowlist violations in browser JS:",
+      "const ro = new ReportingObserver((reports) => {",
+      "  for (const r of reports) {",
+      "    if (r.type === 'connection-allowlist') {",
+      "      console.log(r.body.url, r.body.disposition);",
+      "    }",
+      "  }",
+      "}, { types: ['connection-allowlist'], buffered: true });",
+      "ro.observe();",
+    ],
+    "js",
+  );
 }
 
 function renderAllowlistTable() {
@@ -907,7 +903,7 @@ function renderAllowlistTable() {
   clearNode(tbody);
   if (state.allowlistProbeRows.length === 0) {
     tbody.appendChild(
-      el("tr", {}, el("td", { colspan: "3", style: "color:var(--ink-muted)" }, "Run a policy probe frame to inspect channel blocking & reports.")),
+      el("tr", {}, el("td", { colspan: "3", className: "muted-cell" }, "Run a policy probe frame to inspect channel blocking & reports.")),
     );
     return;
   }
@@ -977,6 +973,7 @@ document.getElementById("btn-run-allowlist").addEventListener("click", async () 
   statusEl.textContent = `Completed (${state.allowlistProbeRows.length} probes audited for ${probeTag}).`;
 });
 
+highlightStaticCodeBlocks();
 renderTierCards();
 renderTierSummaryStrip();
 inspectTierSpec(2);

@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import {
+  FRAME_ANCESTORS_DIRECTIVE,
+  HOST_PAGE_CSP,
+  applyStaticAssetHeaders,
   buildConnectionAllowlistValue,
   connectionAllowlistHeaders,
   isValidRunId,
@@ -11,6 +17,9 @@ import {
   sealedEnclaveHeaders,
 } from "../src/headers.ts";
 import { buildSandboxTierHtml } from "../src/sandbox-html.ts";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, "..");
 
 test("runId, vector, and tier validators enforce safe bounds across tiers 1..7", () => {
   assert.equal(isValidRunId("run-1234abcd"), true);
@@ -292,4 +301,46 @@ test("per-run allowlist probeTag isolates sandbox tier identifier in generated H
     "run-tagtest1",
   );
   assert.match(html, /"tier":"allowlist-7"/);
+});
+
+test("static host asset headers enforce aifoc.us frame-ancestors CSP, no X-Frame-Options, and no-cache", () => {
+  for (const htmlPath of ["/", "/index.html"]) {
+    const h = applyStaticAssetHeaders(
+      htmlPath,
+      new Headers({ "X-Frame-Options": "DENY", "Cache-Control": "public, max-age=3600" }),
+    );
+    assert.equal(h.get("X-Frame-Options"), null);
+    assert.equal(h.get("Cache-Control"), "no-cache");
+    assert.equal(h.get("X-Content-Type-Options"), "nosniff");
+    assert.equal(h.get("Referrer-Policy"), "no-referrer");
+    const csp = h.get("Content-Security-Policy") || "";
+    assert.equal(csp, HOST_PAGE_CSP);
+    assert.match(csp, /script-src 'self'/);
+    assert.match(csp, /frame-src 'self'/);
+    assert.match(csp, /worker-src 'self'/);
+    assert.ok(csp.includes(FRAME_ANCESTORS_DIRECTIVE));
+  }
+
+  for (const assetPath of [
+    "/styles.css",
+    "/app.js",
+    "/lib/syntax-highlight.js",
+    "/lib/taint-engine.js",
+  ]) {
+    const h = applyStaticAssetHeaders(assetPath, new Headers());
+    assert.equal(h.get("Cache-Control"), "no-cache", `Expected no-cache on ${assetPath}`);
+    assert.equal(h.get("X-Frame-Options"), null);
+    assert.equal(h.get("X-Content-Type-Options"), "nosniff");
+  }
+
+  const wranglerCfg = JSON.parse(
+    fs.readFileSync(path.join(root, "wrangler.jsonc"), "utf8"),
+  );
+  const workerFirst = wranglerCfg.assets?.run_worker_first || [];
+  for (const required of ["/", "/index.html", "/styles.css", "/app.js", "/lib/*"]) {
+    assert.ok(
+      workerFirst.includes(required),
+      `wrangler.jsonc run_worker_first must include ${required}`,
+    );
+  }
 });

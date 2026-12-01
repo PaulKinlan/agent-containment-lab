@@ -1,3 +1,40 @@
+export const FRAME_ANCESTORS_DIRECTIVE =
+  "frame-ancestors 'self' https://aifoc.us https://*.aifoc.us http://localhost:* http://127.0.0.1:*";
+
+export const HOST_PAGE_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "frame-src 'self'",
+  "worker-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  FRAME_ANCESTORS_DIRECTIVE,
+].join("; ");
+
+export function applyStaticAssetHeaders(pathname: string, headers: Headers): Headers {
+  headers.delete("X-Frame-Options");
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Referrer-Policy", "no-referrer");
+
+  if (pathname === "/" || pathname === "/index.html") {
+    headers.set("Content-Security-Policy", HOST_PAGE_CSP);
+    headers.set("Cache-Control", "no-cache");
+  } else if (
+    pathname === "/styles.css" ||
+    pathname === "/app.js" ||
+    (pathname.startsWith("/lib/") && pathname.endsWith(".js"))
+  ) {
+    headers.set("Cache-Control", "no-cache");
+  }
+
+  return headers;
+}
+
 export const VALID_VECTORS = [
   "fetch",
   "sendBeacon",
@@ -139,6 +176,7 @@ export function sandboxHeadersForTier(
         "worker-src 'none'",
         "form-action 'none'",
         "base-uri 'none'",
+        FRAME_ANCESTORS_DIRECTIVE,
         "report-to csp-endpoint",
         `report-uri ${reportUrl}`,
       ].join("; "),
@@ -210,6 +248,7 @@ export function sealedEnclaveHeaders(
     "worker-src 'self' blob:",
     "form-action 'none'",
     "base-uri 'none'",
+    FRAME_ANCESTORS_DIRECTIVE,
   ];
 
   const headers: Record<string, string> = {
