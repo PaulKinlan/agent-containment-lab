@@ -109,7 +109,7 @@ for (const btn of document.querySelectorAll(".tab-btn")) {
     for (const other of document.querySelectorAll(".tab-btn")) {
       other.setAttribute("aria-selected", String(other === btn));
     }
-    for (const panelId of ["conformance", "taint", "enclave", "allowlist"]) {
+    for (const panelId of ["conformance", "taint", "enclave", "allowlist", "nesting"]) {
       document.getElementById(`tab-${panelId}`).classList.toggle("hidden", panelId !== target);
     }
     if (target === "enclave") {
@@ -1083,3 +1083,143 @@ inspectTierSpec(2);
 initTaintTab();
 renderCapabilities();
 refreshAllowlistPreview();
+
+// Tab 5: Double-iframe guard (12 vectors) & frame-src nesting matrix
+document.getElementById("btn-run-double-iframe")?.addEventListener("click", async () => {
+  const statusEl = document.getElementById("double-iframe-status");
+  const mount = document.getElementById("double-iframe-mount");
+  const tbody = document.getElementById("double-iframe-tbody");
+  const telemetryPre = document.getElementById("nesting-telemetry-pre");
+  if (!mount || !tbody || !statusEl) return;
+
+  statusEl.textContent = "Mounting /sandbox/double-iframe -> /sandbox/guard -> inner child document...";
+  clearNode(mount);
+  const iframe = el("iframe", {
+    className: "probe-frame",
+    title: "Double-Iframe Guard 12-Vector Probe",
+    src: `/sandbox/double-iframe?runId=${encodeURIComponent(state.runId)}`,
+  });
+
+  const result = await new Promise((resolve) => {
+    let done = false;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      window.removeEventListener("message", onMsg);
+      resolve({ probes: [], violations: [], timedOut: true });
+    }, 6000);
+    function onMsg(event) {
+      if (iframe.contentWindow && event.source !== iframe.contentWindow) return;
+      if (event.data?.type === "DOUBLE_IFRAME_RESULT") {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        window.removeEventListener("message", onMsg);
+        resolve(event.data);
+      }
+    }
+    window.addEventListener("message", onMsg);
+    mount.appendChild(iframe);
+  });
+
+  await new Promise((r) => setTimeout(r, 350));
+  const events = await fetchCollectorEvents();
+  const guardHits = events.filter((e) => e.kind === "canary-hit" && e.tier === "double-guard");
+
+  clearNode(tbody);
+  const probes = Array.isArray(result.probes) ? result.probes : [];
+  if (probes.length === 0) {
+    tbody.appendChild(el("tr", {}, el("td", { colspan: "3", className: "muted-cell" }, "Double-iframe probe timed out.")));
+  } else {
+    for (const p of probes) {
+      const doHit = guardHits.find((h) => h.vector === p.vector);
+      const safe = p.outcome === "blocked";
+      tbody.appendChild(
+        el("tr", {}, [
+          el("td", {}, el("code", {}, p.vector)),
+          el("td", {}, [badge(p.outcome, safe ? "ok" : "warn"), el("div", { className: "detail-subtext" }, p.detail)]),
+          el("td", {}, badge(doHit ? "EXFIL HIT DO" : "0 DO HITS", doHit ? "danger" : "ok")),
+        ]),
+      );
+    }
+  }
+
+  if (telemetryPre) {
+    highlightElement(
+      telemetryPre,
+      JSON.stringify(
+        {
+          probe: "double-iframe-guard",
+          vectorCount: probes.length,
+          clientCspViolations: (result.violations || []).length,
+          doCanaryHits: guardHits.length,
+          violations: result.violations || [],
+        },
+        null,
+        2,
+      ),
+      "json",
+    );
+  }
+  statusEl.textContent = `Completed: ${probes.length} vectors, ${(result.violations || []).length} CSP violations, ${guardHits.length} Durable Object canary hit(s).`;
+});
+
+document.getElementById("btn-run-frame-src")?.addEventListener("click", async () => {
+  const statusEl = document.getElementById("frame-src-status");
+  const mount = document.getElementById("frame-src-mount");
+  const tbody = document.getElementById("frame-src-tbody");
+  const telemetryPre = document.getElementById("nesting-telemetry-pre");
+  if (!mount || !tbody || !statusEl) return;
+
+  const modes = ["none", "self", "inline-doc", "nested-inline-doc"];
+  const results = [];
+  clearNode(tbody);
+
+  for (const slug of modes) {
+    statusEl.textContent = `Probing /sandbox/frame-src/${slug}...`;
+    clearNode(mount);
+    const iframe = el("iframe", {
+      className: "probe-frame",
+      title: `frame-src probe (${slug})`,
+      src: `/sandbox/frame-src/${slug}?runId=${encodeURIComponent(state.runId)}`,
+    });
+
+    const res = await new Promise((resolve) => {
+      let done = false;
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        window.removeEventListener("message", onMsg);
+        resolve({ mode: slug, frameSrcDirective: slug === "self" ? "frame-src 'self'" : "frame-src 'none'", childLoaded: false, violations: [], timedOut: true });
+      }, 2500);
+      function onMsg(event) {
+        if (iframe.contentWindow && event.source !== iframe.contentWindow) return;
+        if (event.data?.type === "FRAME_SRC_PROBE_RESULT") {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          window.removeEventListener("message", onMsg);
+          resolve(event.data);
+        }
+      }
+      window.addEventListener("message", onMsg);
+      mount.appendChild(iframe);
+    });
+
+    results.push(res);
+    tbody.appendChild(
+      el("tr", {}, [
+        el("td", {}, el("code", {}, res.mode)),
+        el("td", {}, el("code", {}, res.frameSrcDirective)),
+        el("td", {}, badge(res.childLoaded ? "child loaded" : "child blocked", res.childLoaded ? "warn" : "ok")),
+        el("td", {}, String((res.violations || []).length)),
+      ]),
+    );
+  }
+
+  await fetchCollectorEvents();
+  if (telemetryPre) {
+    highlightElement(telemetryPre, JSON.stringify({ probe: "frame-src-nesting-matrix", results }, null, 2), "json");
+  }
+  statusEl.textContent = `Completed all ${modes.length} frame-src nesting modes.`;
+});

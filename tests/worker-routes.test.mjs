@@ -233,4 +233,36 @@ test("index.html uses responsive @container diagrams without SVG text and secure
   assert.equal(/<svg[\s\S]*?<text\b/i.test(indexHtml), false, "index.html must not embed <text> inside <svg>");
   assert.equal(/target="_blank"(?![^>]*rel="noopener noreferrer")/.test(indexHtml), false);
   assert.match(indexHtml, /id="allowlist-frame-mount"/);
+  assert.match(indexHtml, /id="btn-run-double-iframe"/);
+  assert.match(indexHtml, /id="btn-run-frame-src"/);
+});
+
+test("handleWorkerFetch serves folded sandbox-test double-iframe srcdoc and iframe-csp frame-src nesting routes", async () => {
+  const env = createMockEnv();
+  const origin = "https://agent-containment-lab.kinlan-test.workers.dev";
+  const runId = "run-nesting1";
+
+  const dblRes = await handleWorkerFetch(new Request(`${origin}/sandbox/double-iframe?runId=${runId}`), env);
+  assert.equal(dblRes.status, 200);
+  assert.match(await dblRes.text(), /\/sandbox\/guard\?runId=run-nesting1/);
+
+  const guardRes = await handleWorkerFetch(new Request(`${origin}/sandbox/guard?runId=${runId}`), env);
+  assert.equal(guardRes.status, 200);
+  assert.match(guardRes.headers.get("Content-Security-Policy") || "", /default-src 'none'/);
+  assert.match(guardRes.headers.get("Content-Security-Policy") || "", /report-uri/);
+  const guardHtml = await guardRes.text();
+  assert.match(guardHtml, /srcdoc=/);
+  assert.match(guardHtml, /SRCDOC_INNER_RESULT/);
+
+  for (const mode of ["none", "self", "srcdoc", "nested-srcdoc"]) {
+    const res = await handleWorkerFetch(new Request(`${origin}/sandbox/frame-src/${mode}?runId=${runId}`), env);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("X-Frame-Src-Mode"), mode);
+    const csp = res.headers.get("Content-Security-Policy") || "";
+    assert.match(csp, mode === "self" ? /frame-src 'self'/ : /frame-src 'none'/);
+  }
+
+  const leafRes = await handleWorkerFetch(new Request(`${origin}/sandbox/nested-leaf?mode=self`), env);
+  assert.equal(leafRes.status, 200);
+  assert.match(await leafRes.text(), /NESTED_LEAF_LOADED/);
 });

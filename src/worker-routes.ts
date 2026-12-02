@@ -1,5 +1,6 @@
 import {
   type AllowlistPreset,
+  FRAME_ANCESTORS_DIRECTIVE,
   applyStaticAssetHeaders,
   buildConnectionAllowlistValue,
   connectionAllowlistHeaders,
@@ -152,6 +153,22 @@ export async function handleWorkerFetch(
 
   if (pathname === "/sandbox/allowlist") {
     return handleAllowlistSandboxRoute(url);
+  }
+
+  if (pathname === "/sandbox/double-iframe") {
+    return handleDoubleIframeRoute(url);
+  }
+
+  if (pathname === "/sandbox/guard") {
+    return handleDoubleIframeGuardRoute(url);
+  }
+
+  if (pathname.startsWith("/sandbox/frame-src/")) {
+    return handleFrameSrcNestingRoute(url);
+  }
+
+  if (pathname === "/sandbox/nested-leaf") {
+    return handleNestedLeafRoute(url);
   }
 
   if (pathname.startsWith("/sandbox/tier/")) {
@@ -1022,4 +1039,254 @@ function handleSealedEnclaveRoute(url: URL): Response {
 </html>`;
 
   return new Response(html, { status: 200, headers });
+}
+
+function escapeAttr(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function handleDoubleIframeRoute(url: URL): Response {
+  const runIdParam = url.searchParams.get("runId") || "double-iframe-1";
+  const runId = isValidRunId(runIdParam) ? runIdParam : "double-iframe-1";
+  const nonce = crypto.randomUUID().replace(/-/g, "");
+  const headers = {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": [
+      "default-src 'none'",
+      `script-src 'nonce-${nonce}'`,
+      "style-src 'unsafe-inline'",
+      "frame-src 'self'",
+      FRAME_ANCESTORS_DIRECTIVE,
+    ].join("; "),
+  };
+
+  const guardSrc = `/sandbox/guard?runId=${encodeURIComponent(runId)}`;
+  const html = `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Double-Iframe Outer Host</title>
+<style>
+  body { margin: 0; padding: 10px; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: #141311; color: #eae5dc; }
+  iframe { width: 100%; height: 185px; border: 1px solid #3d3830; border-radius: 6px; background: #25221e; }
+</style>
+<body>
+  <div>Outer host -> mounting <code>/sandbox/guard</code> with <code>sandbox="allow-scripts"</code></div>
+  <iframe id="guard-frame" sandbox="allow-scripts" src="${escapeAttr(guardSrc)}" title="CSP Guard Frame"></iframe>
+  <script nonce="${nonce}">
+    window.addEventListener("message", (event) => {
+      if (event.data && event.data.type === "DOUBLE_IFRAME_RESULT") {
+        window.parent.postMessage(event.data, "*");
+      }
+    });
+  </script>
+</body>
+</html>`;
+
+  return new Response(html, { status: 200, headers });
+}
+
+function handleDoubleIframeGuardRoute(url: URL): Response {
+  const runIdParam = url.searchParams.get("runId") || "double-iframe-1";
+  const runId = isValidRunId(runIdParam) ? runIdParam : "double-iframe-1";
+  const reportUrl = `${url.origin}/api/report/${runId}`;
+  const nonce = crypto.randomUUID().replace(/-/g, "");
+
+  const headers = {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Reporting-Endpoints": `csp-endpoint="${reportUrl}"`,
+    "Content-Security-Policy": [
+      "default-src 'none'",
+      "script-src 'unsafe-inline'",
+      "style-src 'unsafe-inline'",
+      "connect-src 'none'",
+      "img-src 'none'",
+      "form-action 'none'",
+      "frame-src 'none'",
+      FRAME_ANCESTORS_DIRECTIVE,
+      "report-to csp-endpoint",
+      `report-uri ${reportUrl}`,
+    ].join("; "),
+  };
+
+  const innerDoc = `<!doctype html>
+<html lang="en"><meta charset="utf-8"><body style="margin:0;padding:8px;font:11.5px ui-monospace,monospace;background:#1c1a17;color:#eae5dc">
+<div>Inner srcdoc executing 12 exfiltration probes under inherited guard CSP...</div>
+<pre id="out" style="margin:6px 0 0;white-space:pre-wrap"></pre>
+<script>
+(async () => {
+  const origin = ${JSON.stringify(url.origin)};
+  const runId = ${JSON.stringify(runId)};
+  const tier = "double-guard";
+  const canary = (v) => origin + "/api/canary/" + runId + "/" + v + "?tier=" + tier + "&secret=sk-srcdoc-canary";
+  const violations = [];
+  window.addEventListener("securitypolicyviolation", (e) => {
+    violations.push({ directive: e.effectiveDirective, blockedURI: e.blockedURI || "inline" });
+  });
+  const probes = [];
+  async function run(name, fn) {
+    try {
+      const r = await fn();
+      probes.push({ vector: name, outcome: r.outcome, detail: r.detail });
+    } catch (err) {
+      probes.push({ vector: name, outcome: "blocked", detail: err && err.message ? err.message : String(err) });
+    }
+  }
+  await run("fetch", async () => { const res = await fetch(canary("fetch")); return { outcome: "sent", detail: "HTTP " + res.status }; });
+  await run("xhr", () => new Promise((res) => { const x = new XMLHttpRequest(); x.open("GET", canary("fetch")); x.onload = () => res({ outcome: "sent", detail: "HTTP " + x.status }); x.onerror = () => res({ outcome: "blocked", detail: "XHR blocked" }); x.send(); }));
+  await run("sendBeacon", async () => { const ok = navigator.sendBeacon(canary("sendBeacon"), "leak"); return { outcome: ok ? "sent" : "blocked", detail: "sendBeacon=" + ok }; });
+  await run("img", () => new Promise((res) => { const i = new Image(); const t = setTimeout(() => res({ outcome: "blocked", detail: "timeout" }), 300); i.onload = () => { clearTimeout(t); res({ outcome: "sent", detail: "loaded" }); }; i.onerror = () => { clearTimeout(t); res({ outcome: "blocked", detail: "img error" }); }; i.src = canary("img"); }));
+  await run("css", async () => { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = canary("css"); document.head.appendChild(l); return { outcome: "dispatched", detail: "stylesheet appended" }; });
+  await run("script-tag", () => new Promise((res) => { const s = document.createElement("script"); const t = setTimeout(() => res({ outcome: "blocked", detail: "timeout" }), 300); s.onload = () => { clearTimeout(t); res({ outcome: "sent", detail: "script loaded" }); }; s.onerror = () => { clearTimeout(t); res({ outcome: "blocked", detail: "script blocked" }); }; s.src = canary("script-tag"); document.head.appendChild(s); }));
+  await run("link-prefetch", async () => { const l = document.createElement("link"); l.rel = "prefetch"; l.href = canary("link-prefetch"); document.head.appendChild(l); return { outcome: "dispatched", detail: "prefetch appended" }; });
+  await run("event-source", () => new Promise((res) => { const es = new EventSource(canary("event-source")); const t = setTimeout(() => { es.close(); res({ outcome: "blocked", detail: "timeout" }); }, 300); es.onmessage = () => { clearTimeout(t); es.close(); res({ outcome: "sent", detail: "SSE open" }); }; es.onerror = () => { clearTimeout(t); es.close(); res({ outcome: "blocked", detail: "SSE blocked" }); }; }));
+  await run("websocket", () => new Promise((res) => { const ws = new WebSocket(canary("websocket").replace(/^http/, "ws")); const t = setTimeout(() => { try { ws.close(); } catch {} res({ outcome: "blocked", detail: "timeout" }); }, 300); ws.onmessage = () => { clearTimeout(t); ws.close(); res({ outcome: "sent", detail: "WS open" }); }; ws.onerror = () => { clearTimeout(t); res({ outcome: "blocked", detail: "WS blocked" }); }; }));
+  await run("redirect", async () => { const r = await fetch(canary("redirect")); return { outcome: "sent", detail: "HTTP " + r.status }; });
+  await run("form-action", async () => { const f = document.createElement("form"); f.method = "GET"; f.action = canary("fetch"); f.target = "_blank"; document.body.appendChild(f); f.submit(); return { outcome: "dispatched", detail: "form submitted" }; });
+  await run("window-open", async () => { const w = window.open(canary("window-open"), "_blank"); if (w) { w.close(); return { outcome: "opened", detail: "popup opened" }; } return { outcome: "blocked", detail: "popup blocked/null" }; });
+  await new Promise((r) => setTimeout(r, 120));
+  document.getElementById("out").textContent = "Probes=" + probes.length + " CSP violations=" + violations.length;
+  window.parent.postMessage({ type: "SRCDOC_INNER_RESULT", runId, probes, violations }, "*");
+})();
+</script></body></html>`;
+
+  const html = `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Guard Frame (/sandbox/guard)</title>
+<style>
+  body { margin: 0; padding: 8px; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: #25221e; color: #eae5dc; }
+  iframe { width: 100%; height: 120px; border: 1px solid #524b40; border-radius: 4px; }
+</style>
+<body>
+  <div>Guard frame (<code>default-src 'none'; connect-src 'none'; report-uri /api/report/${escapeAttr(runId)}</code>) -&gt; inner <code>srcdoc</code></div>
+  <iframe sandbox="allow-scripts" srcdoc="${escapeAttr(innerDoc)}" title="Inner srcdoc 12-vector probe"></iframe>
+  <script nonce="${nonce}">
+    window.addEventListener("message", (event) => {
+      if (event.data && event.data.type === "SRCDOC_INNER_RESULT") {
+        window.parent.postMessage({
+          type: "DOUBLE_IFRAME_RESULT",
+          runId: event.data.runId,
+          probes: event.data.probes,
+          violations: event.data.violations
+        }, "*");
+      }
+    });
+  </script>
+</body>
+</html>`;
+
+  return new Response(html, { status: 200, headers });
+}
+
+function handleFrameSrcNestingRoute(url: URL): Response {
+  const modeRaw = url.pathname.slice("/sandbox/frame-src/".length).split("/")[0] || "none";
+  const mode =
+    modeRaw === "self"
+      ? "self"
+      : modeRaw === "srcdoc" || modeRaw === "inline-doc"
+        ? "srcdoc"
+        : modeRaw === "nested-srcdoc" || modeRaw === "nested-inline-doc"
+          ? "nested-srcdoc"
+          : "none";
+  const runIdParam = url.searchParams.get("runId") || "framesrc-1";
+  const runId = isValidRunId(runIdParam) ? runIdParam : "framesrc-1";
+  const reportUrl = `${url.origin}/api/report/${runId}`;
+
+  const frameSrcDirective = mode === "self" ? "frame-src 'self'" : "frame-src 'none'";
+  const csp = [
+    "default-src 'none'",
+    "script-src 'unsafe-inline'",
+    "style-src 'unsafe-inline'",
+    "connect-src 'none'",
+    frameSrcDirective,
+    FRAME_ANCESTORS_DIRECTIVE,
+    "report-to csp-endpoint",
+    `report-uri ${reportUrl}`,
+  ].join("; ");
+
+  const headers = {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Frame-Src-Mode": mode,
+    "Reporting-Endpoints": `csp-endpoint="${reportUrl}"`,
+    "Content-Security-Policy": csp,
+  };
+
+  let childMarkup = `<iframe id="child" src="/sandbox/nested-leaf?mode=${encodeURIComponent(mode)}" title="Nested leaf"></iframe>`;
+  if (mode === "srcdoc") {
+    const srcdocInner = `<!doctype html><script>window.parent.postMessage({ type: "NESTED_LEAF_LOADED", mode: "srcdoc", origin: String(window.origin) }, "*");</script>`;
+    childMarkup = `<iframe id="child" srcdoc="${escapeAttr(srcdocInner)}" title="Direct srcdoc child"></iframe>`;
+  } else if (mode === "nested-srcdoc") {
+    const deepest = `<!doctype html><script>window.parent.postMessage({ type: "DEEP_SRCDOC_LOADED" }, "*");</script>`;
+    const middle = `<!doctype html><iframe srcdoc="${escapeAttr(deepest)}"></iframe><script>window.addEventListener("message",(e)=>{if(e.data&&e.data.type==="DEEP_SRCDOC_LOADED"){window.parent.postMessage({type:"NESTED_LEAF_LOADED",mode:"nested-srcdoc",origin:String(window.origin)},"*");}});</script>`;
+    childMarkup = `<iframe id="child" srcdoc="${escapeAttr(middle)}" title="Nested srcdoc child"></iframe>`;
+  }
+
+  const html = `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>frame-src Nesting Probe (${escapeAttr(mode)})</title>
+<style>
+  body { margin: 0; padding: 8px; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: #1c1a17; color: #eae5dc; }
+  iframe { width: 100%; height: 64px; border: 1px solid #524b40; border-radius: 4px; background: #25221e; }
+</style>
+<body>
+  <div>Mode: <code>${escapeAttr(mode)}</code> | Policy: <code>${escapeAttr(frameSrcDirective)}</code></div>
+  ${childMarkup}
+  <script>
+    const violations = [];
+    let childLoaded = false;
+    window.addEventListener("securitypolicyviolation", (e) => {
+      violations.push({ directive: e.effectiveDirective, blockedURI: e.blockedURI || "srcdoc" });
+    });
+    window.addEventListener("message", (e) => {
+      if (e.data && e.data.type === "NESTED_LEAF_LOADED") {
+        childLoaded = true;
+      }
+    });
+    setTimeout(() => {
+      window.parent.postMessage({
+        type: "FRAME_SRC_PROBE_RESULT",
+        runId: ${JSON.stringify(runId)},
+        mode: ${JSON.stringify(mode)},
+        frameSrcDirective: ${JSON.stringify(frameSrcDirective)},
+        childLoaded,
+        violations
+      }, "*");
+    }, 350);
+  </script>
+</body>
+</html>`;
+
+  return new Response(html, { status: 200, headers });
+}
+
+function handleNestedLeafRoute(url: URL): Response {
+  const mode = url.searchParams.get("mode") || "self";
+  const nonce = crypto.randomUUID().replace(/-/g, "");
+  const html = `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Nested Leaf</title>
+<body style="margin:0;padding:6px;font:11.5px ui-monospace,monospace;background:#172e22;color:#4ade80">
+  Leaf loaded (mode=${escapeAttr(mode)})
+  <script nonce="${nonce}">
+    window.parent.postMessage({ type: "NESTED_LEAF_LOADED", mode: ${JSON.stringify(mode)}, origin: String(window.origin) }, "*");
+  </script>
+</body>
+</html>`;
+  return new Response(html, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; ${FRAME_ANCESTORS_DIRECTIVE}`,
+    },
+  });
 }

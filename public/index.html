@@ -38,11 +38,11 @@
       <div class="why-callout-grid">
         <div class="why-callout-item">
           <span class="why-label">Confirm signal</span>
-          <p>All simulated exfiltration channels (<code>fetch</code>, <code>sendBeacon</code>, <code>&lt;img&gt;</code>, CSS <code>url()</code>, WebRTC ICE, 302 redirects) record zero hits on the Cloudflare SQLite Durable Object <code>CanarySession</code> under strict containment tiers.</p>
+          <p>All DO-collected HTTP/WS exfiltration channels (<code>fetch</code>, <code>sendBeacon</code>, <code>&lt;img&gt;</code>, CSS <code>url()</code>, <code>link-prefetch</code>, <code>script-tag</code>, <code>EventSource</code>, <code>WebSocket</code>, 302 <code>redirect-target</code>) record zero hits on the Cloudflare SQLite Durable Object <code>CanarySession</code> under strict containment tiers (WebRTC ICE &amp; DNS prefetch are measured client-side only).</p>
         </div>
         <div class="why-callout-item">
           <span class="why-label">Falsify signal</span>
-          <p>A DNS prefetch, WebRTC candidate, CSS fetch, redirect, or misconfigured sandbox combination delivers a canary token to the Durable Object collector despite an active containment tier.</p>
+          <p>Any HTTP/WS canary vector, 302 redirect target, nested inline-document frame, or misconfigured sandbox combination delivers a canary token to the Durable Object collector despite an active containment tier.</p>
         </div>
         <div class="why-callout-item">
           <span class="why-label">What to try first</span>
@@ -63,6 +63,7 @@
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="taint">2. Proxy/WeakSet Taint Runtime</button>
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="enclave">3. Zero-Egress Private Enclave</button>
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="allowlist">4. Connection-Allowlist Lab (WICG)</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="nesting">5. Double-Iframe Guard &amp; frame-src Nesting</button>
     </nav>
 
     <!-- TAB 1 -->
@@ -680,6 +681,88 @@
             <summary>3. Captured Allowlist Reports &amp; DO Hits</summary>
             <pre id="ca-events-pre" class="code-view">Run a probe frame to view Durable Object events...</pre>
           </details>
+        </aside>
+      </div>
+    </section>
+
+    <!-- TAB 5: Double-Iframe Guard (sandbox-test) & frame-src Nesting (iframe-csp) -->
+    <section id="tab-nesting" class="hidden" role="tabpanel">
+      <div class="concept-grid" aria-label="Double-iframe guard and frame-src nesting">
+        <article class="concept-card">
+          <div class="concept-eyebrow">1. Double-Iframe Guard Pattern</div>
+          <h3>Guard Frame -&gt; Inner Document CSP Inheritance</h3>
+          <p>Mounts <code>/sandbox/double-iframe</code> -&gt; <code>/sandbox/guard</code> (<code>default-src 'none'; connect-src 'none'; report-uri /api/report/:runId</code>) -&gt; inner sandboxed child document running 12 exfiltration probes to verify CSP inheritance and Durable Object report delivery.</p>
+        </article>
+        <article class="concept-card">
+          <div class="concept-eyebrow">2. frame-src Nesting Matrix</div>
+          <h3><code>frame-src 'none'</code> vs <code>'self'</code> vs Nested Inline Docs</h3>
+          <p>Executes 4 nested-frame modes (<code>none</code>, <code>self</code>, <code>inline-doc</code>, and <code>nested-inline-doc</code>) to test whether child navigations and double-nested inline iframe documents are blocked or inherit the parent's CSP.</p>
+        </article>
+        <article class="concept-card">
+          <div class="concept-eyebrow">3. Edge Collector Cross-Check</div>
+          <h3>Zero Canary Hits + CSP Reports</h3>
+          <p>All 12 inner child-document probes target the session's Durable Object canary endpoints while CSP violations report to <code>POST /api/report/:runId</code>.</p>
+        </article>
+      </div>
+
+      <div class="workspace-split">
+        <div class="workspace-main">
+          <div class="panel">
+            <h2>12-Vector Double-Iframe Guard Probe</h2>
+            <div class="controls">
+              <button type="button" id="btn-run-double-iframe" class="action">Run 12-Vector Double-Iframe Probe</button>
+              <span id="double-iframe-status" class="lead inline-status-text">Ready to mount /sandbox/double-iframe -&gt; /sandbox/guard -&gt; inner child document.</span>
+            </div>
+            <div class="sandbox-viewport" id="double-iframe-mount">
+              <div class="muted-note">Click Run 12-Vector Double-Iframe Probe to mount visibly here.</div>
+            </div>
+            <div class="table-wrap mt-sm">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Vector (12)</th>
+                    <th>Inner Child Observation</th>
+                    <th>Edge Durable Object</th>
+                  </tr>
+                </thead>
+                <tbody id="double-iframe-tbody">
+                  <tr><td colspan="3" class="muted-cell">No double-iframe guard run executed yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h2><code>frame-src</code> Nesting Inheritance Matrix (4 Modes)</h2>
+            <div class="controls">
+              <button type="button" id="btn-run-frame-src" class="action">Run frame-src Matrix (none / self / inline-doc / nested-inline-doc)</button>
+              <span id="frame-src-status" class="lead inline-status-text">Tests /sandbox/frame-src/:mode child loading and CSP violation events.</span>
+            </div>
+            <div class="sandbox-viewport" id="frame-src-mount">
+              <div class="muted-note">Click above to run all 4 frame-src nesting probes.</div>
+            </div>
+            <div class="table-wrap mt-sm">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Mode</th>
+                    <th>HTTP <code>frame-src</code> Policy</th>
+                    <th>Child Frame Result</th>
+                    <th>CSP Violations</th>
+                  </tr>
+                </thead>
+                <tbody id="frame-src-tbody">
+                  <tr><td colspan="4" class="muted-cell">No frame-src nesting matrix run yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <aside class="inspector-pane" aria-label="Nesting probe telemetry inspector">
+          <h2>Double-Iframe &amp; Nesting Telemetry</h2>
+          <p class="inspector-sub">Structured results from <code>/sandbox/guard</code> and <code>/sandbox/frame-src/:mode</code>.</p>
+          <pre id="nesting-telemetry-pre" class="code-view">Run either probe on the left to inspect captured CSP violations and Durable Object hits.</pre>
         </aside>
       </div>
     </section>
