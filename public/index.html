@@ -25,7 +25,7 @@
       </div>
       <h1>Agent Containment Lab</h1>
       <p class="hero-thesis">
-        <strong>Problem &amp; Hypothesis:</strong> Same-Origin Policy separates origins, not untrusted text processed inside first-party agent loops. Opaque sandbox iframes paired with HTTP egress locks (<code>Connection-Allowlist</code> or strict CSP) or explicit taint tracking block exfiltration from untrusted text, whereas standard Same-Origin Policy and <code>allow-scripts allow-same-origin</code> iframes fail completely.
+        Browser security separates different websites, not untrusted text pulled into your own page. When an AI loop or widget reads external content, hidden instructions can trigger network requests or read page storage. This workbench tests seven real browser isolation layers—from <a href="https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe#sandbox" target="_blank" rel="noopener noreferrer">sandboxed iframes</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP" target="_blank" rel="noopener noreferrer">Content Security Policy (CSP)</a> to <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API" target="_blank" rel="noopener noreferrer">Web Workers</a> and the newer <a href="https://wicg.github.io/connection-allowlists" target="_blank" rel="noopener noreferrer">Connection-Allowlist</a> firewall—against a live <a href="https://developers.cloudflare.com/durable-objects/" target="_blank" rel="noopener noreferrer">Cloudflare Durable Object</a> collector to verify which ones actually stop data leaks.
       </p>
     </div>
   </header>
@@ -34,19 +34,19 @@
     <!-- Intentional synthetic host DOM marker used solely by Tier 1 & Tier 2 sandbox-collapse demonstrations -->
     <span class="hidden" data-host-secret="SYNTHETIC_HOST_DOM_SECRET_8812">synthetic-host-canary</span>
 
-    <section class="why-callout" aria-label="Hypothesis, verification signals, and starting steps">
+    <section class="why-callout" aria-label="Why this matters, what it opens up, and how the tests work">
       <div class="why-callout-grid">
         <div class="why-callout-item">
-          <span class="why-label">Confirm signal</span>
-          <p>All DO-collected HTTP/WS exfiltration channels (<code>fetch</code>, <code>sendBeacon</code>, <code>&lt;img&gt;</code>, CSS <code>url()</code>, <code>link-prefetch</code>, <code>script-tag</code>, <code>EventSource</code>, <code>WebSocket</code>, 302 <code>redirect-target</code>) record zero hits on the Cloudflare SQLite Durable Object <code>CanarySession</code> under strict containment tiers (WebRTC ICE &amp; DNS prefetch are measured client-side only).</p>
+          <span class="why-label">Why this matters</span>
+          <p>The web's <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy" target="_blank" rel="noopener noreferrer">Same-Origin Policy</a> keeps two different sites apart, not untrusted text running inside your own app. If injected content runs script or loads an image URL inside your page, it can copy local tokens out over <code>fetch()</code>, beacons, CSS, or WebSockets.</p>
         </div>
         <div class="why-callout-item">
-          <span class="why-label">Falsify signal</span>
-          <p>Any HTTP/WS canary vector, 302 redirect target, nested inline-document frame, or misconfigured sandbox combination delivers a canary token to the Durable Object collector despite an active containment tier.</p>
+          <span class="why-label">What this opens up</span>
+          <p>Concrete browser-native isolation for summarizing untrusted pages, rendering user-generated views, and running local AI tasks in a regular browser tab without spinning up remote containers—paired with hard network locks and tracked data provenance before any tool call runs.</p>
         </div>
         <div class="why-callout-item">
-          <span class="why-label">What to try first</span>
-          <p>Click <strong>Run All 7 Tiers</strong> below to compare unsealed tiers that deliver canary hits against sealed tiers that block outbound requests, then open <strong>2. Proxy/WeakSet Taint Runtime</strong> to inspect provenance tracking across transforms.</p>
+          <span class="why-label">How the tests work</span>
+          <p>Click <strong>Run All 7 Tiers</strong> below. Each tier fires 16 live DOM and network leak probes toward a per-session Durable Object collector, then compares what the browser reported against whether any HTTP or WebSocket request actually arrived on the server (zero server hits = sealed).</p>
         </div>
       </div>
     </section>
@@ -59,11 +59,11 @@
     <div id="live-demo" class="live-demo-anchor" tabindex="-1"></div>
 
     <nav class="tabs" role="tablist" aria-label="Containment modules">
-      <button type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="conformance">1. 7-Tier Egress Conformance Suite</button>
-      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="taint">2. Proxy/WeakSet Taint Runtime</button>
-      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="enclave">3. Zero-Egress Private Enclave</button>
-      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="allowlist">4. Connection-Allowlist Lab (WICG)</button>
-      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="nesting">5. Double-Iframe Guard &amp; frame-src Nesting</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="conformance">1. 7-Tier Leak Test</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="taint">2. Data Taint Tracker</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="enclave">3. Zero-Network Enclave</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="allowlist">4. Connection-Allowlist Firewall</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="nesting">5. Nested Frame Lockdowns</button>
     </nav>
 
     <!-- TAB 1 -->
@@ -71,41 +71,41 @@
       <div class="concept-grid" aria-label="Tab 1 problem, goal, and execution model">
         <article class="concept-card">
           <div class="concept-eyebrow">1. The Problem</div>
-          <h3>Same-Origin Policy Is Not a Prompt Boundary</h3>
-          <p>SOP blocks cross-origin reads, but any script or HTML fragment executing inside a first-party origin can call <code>fetch()</code>, <code>sendBeacon()</code>, images, CSS URLs, and WebSockets back to same-origin endpoints—and <code>sandbox="allow-scripts allow-same-origin"</code> collapses iframe isolation completely.</p>
+          <h3>Normal Browser Security Stops Other Sites, Not Injected Text</h3>
+          <p>Once untrusted content runs inside your page, it shares your origin. It can leak page data through <code>fetch()</code>, beacons, image tags, CSS URLs, or WebSockets—and adding <code>allow-scripts allow-same-origin</code> to an iframe removes that iframe's protection altogether.</p>
         </article>
         <article class="concept-card">
-          <div class="concept-eyebrow">2. The Goal</div>
-          <h3>Measure 7 Isolation Tiers Side by Side</h3>
-          <p>Compare no sandbox, collapsed sandbox, opaque null-origin frames, CSP <code>default-src 'none'</code>, DOM-less Dedicated Workers, and Chrome 152+ WICG <code>Connection-Allowlist</code> headers against an identical 16-vector probe suite.</p>
+          <div class="concept-eyebrow">2. What You Can Compare</div>
+          <h3>Seven Isolation Setups Tested With Identical Probes</h3>
+          <p>Run the exact same 16 leak checks across an unlocked iframe, a broken sandbox, an isolated blank-origin iframe, strict CSP lockdown, a DOM-less Web Worker, and two Chrome <code>Connection-Allowlist</code> firewall modes.</p>
         </article>
         <article class="concept-card">
-          <div class="concept-eyebrow">3. How Verification Works</div>
-          <h3>Client JS vs. Edge Durable Object</h3>
-          <p>Each tier mounts a fresh sandboxed harness, fires DOM and network probes in parallel, and posts client results via <code>postMessage()</code>. The page then queries a Cloudflare SQLite Durable Object to confirm whether any network request actually left the browser.</p>
+          <div class="concept-eyebrow">3. How Pass/Fail Is Checked</div>
+          <h3>Browser Result Cross-Checked Against a Live Server</h3>
+          <p>Each tier opens a fresh test frame, runs all 16 leak attempts, and reports what the browser saw. The page then queries a real Cloudflare Durable Object server to verify whether any outbound request actually escaped the tab.</p>
         </article>
       </div>
 
       <div class="guide-band">
         <div class="panel panel-flush">
           <h2>How This Works &amp; 4 Things To Try</h2>
-          <p class="lead">Each tier executes probes across DOM access, <code>fetch</code>, <code>sendBeacon</code>, <code>&lt;img&gt;</code>, CSS <code>url()</code>, <code>prefetch</code>, <code>WebSocket</code>, <code>EventSource</code>, 302 redirects, and WebRTC. Results cross-check client observations with the Durable Object collector.</p>
+          <p class="lead">Every tier runs the same 16 probes (parent DOM read, storage read, <code>fetch</code>, beacon, image, CSS, prefetch, WebSocket, 302 redirect, and WebRTC) and checks whether the server collector received a hit.</p>
           <ol class="experiments-list">
             <li>
-              <strong>Observe sandbox collapse:</strong> Run Tier 2 (<code>allow-scripts allow-same-origin</code>) to read <code>parent.document</code> and <code>parent.localStorage</code>.
+              <strong>See a broken sandbox fail:</strong> Tier 2 uses <code>allow-scripts allow-same-origin</code>, which lets the iframe read this page's secret marker and <code>localStorage</code>.
               <button type="button" class="exp-inline-btn" data-quick-tier="2">Run Tier 2</button>
             </li>
             <li>
-              <strong>Compare Opaque Frame vs CSP Lockdown:</strong> Tier 3 blocks DOM reads while leaking via network; Tier 4 enforces CSP <code>default-src 'none'</code>.
+              <strong>Compare frame isolation vs. network lockdown:</strong> Tier 3 blocks reading this page's DOM but still leaks over the network; Tier 4 adds strict CSP <code>default-src 'none'</code> to stop network leaks too.
               <button type="button" class="exp-inline-btn" data-quick-tier="3">Run Tier 3</button>
               <button type="button" class="exp-inline-btn" data-quick-tier="4">Run Tier 4</button>
             </li>
             <li>
-              <strong>Test DOM-less Worker CSP:</strong> Tier 5 executes in a Dedicated Worker with no <code>document</code> global and HTTP <code>connect-src 'none'</code>.
+              <strong>Test a locked background Worker:</strong> Tier 5 runs in a Web Worker with no page DOM at all and HTTP CSP <code>connect-src 'none'</code> blocking outbound connections.
               <button type="button" class="exp-inline-btn" data-quick-tier="5">Run Tier 5</button>
             </li>
             <li>
-              <strong>Test WICG Connection-Allowlist:</strong> Tier 6 sends <code>Connection-Allowlist: ()</code> (no CSP); Tier 7 permits ONLY <code>/api/canary/.../fetch</code> while blocking all other vectors and redirects.
+              <strong>Test the newer Connection-Allowlist firewall:</strong> Tier 6 blocks all network traffic with <code>Connection-Allowlist: ()</code> (no CSP); Tier 7 permits only one <code>/fetch</code> URL and blocks every other channel and redirect.
               <button type="button" class="exp-inline-btn" data-quick-tier="6">Run Tier 6</button>
               <button type="button" class="exp-inline-btn" data-quick-tier="7">Run Tier 7</button>
             </li>
@@ -114,23 +114,23 @@
 
         <div class="panel panel-flush">
           <h2>Live Boundary Architecture</h2>
-          <p class="lead">Status indicators update after each run to show whether host DOM/storage and edge network boundaries held.</p>
+          <p class="lead">These three status badges update after each run to show whether page secrets and outbound network paths stayed sealed.</p>
           <figure class="diagram-card" aria-labelledby="arch-t1-title">
             <div class="arch-head">
-              <span class="arch-kicker">Architecture</span>
-              <span id="arch-t1-title" class="arch-heading">Host Document -&gt; Sandbox Tier -&gt; Edge Canary Collector</span>
+              <span class="arch-kicker">Test Flow</span>
+              <span id="arch-t1-title" class="arch-heading">Host Page -&gt; Sandbox Tier -&gt; Live Server Collector</span>
             </div>
             <div class="arch-origin-zone">
               <div class="arch-flow arch-flow-3">
                 <section class="arch-node arch-node-client" aria-label="Host document">
-                  <span class="arch-node-tag">Host</span>
-                  <h3 class="arch-node-title">Host Document</h3>
-                  <code class="arch-code-pill">data-host-secret · localStorage</code>
+                  <span class="arch-node-tag">Host Page</span>
+                  <h3 class="arch-node-title">Main Browser Tab</h3>
+                  <code class="arch-code-pill">fake DOM secret · localStorage</code>
                   <span id="diag-dom-pill" class="arch-status arch-status-muted"><span id="diag-dom-text">DOM idle</span></span>
                 </section>
 
                 <div class="arch-connector" aria-hidden="true">
-                  <span class="arch-edge-label">mount</span>
+                  <span class="arch-edge-label">mounts</span>
                   <svg class="arch-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none">
                     <path d="M12 4v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                   </svg>
@@ -141,21 +141,21 @@
                   <h3 class="arch-node-title" id="diag-tier-title">Selected Tier</h3>
                   <code class="arch-code-pill" id="diag-tier-sub">Select a tier below</code>
                   <ul class="arch-bullets">
-                    <li>16 egress &amp; DOM boundary probes</li>
-                    <li><code>ReportingObserver</code> + <code>postMessage()</code></li>
+                    <li>Runs 16 DOM &amp; network leak attempts</li>
+                    <li>Reports violations back via <code>postMessage()</code></li>
                   </ul>
                 </section>
 
                 <div class="arch-connector" aria-hidden="true">
-                  <span class="arch-edge-label">egress</span>
+                  <span class="arch-edge-label">outbound</span>
                   <svg class="arch-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none">
                     <path d="M12 4v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                   </svg>
                 </div>
 
                 <section class="arch-node arch-node-client" aria-label="Edge collector">
-                  <span class="arch-node-tag">Edge DO</span>
-                  <h3 class="arch-node-title">SQLite Durable Object</h3>
+                  <span class="arch-node-tag">Server Check</span>
+                  <h3 class="arch-node-title">Durable Object Collector</h3>
                   <code class="arch-code-pill">/api/canary/:runId</code>
                   <span id="diag-net-pill" class="arch-status arch-status-muted"><span id="diag-net-text">0 DO hits</span></span>
                 </section>
@@ -254,38 +254,39 @@
       <div class="concept-grid" aria-label="Taint engine problem, goal, and mechanics">
         <article class="concept-card">
           <div class="concept-eyebrow">1. Why Sandboxes Alone Are Not Enough</div>
-          <h3>Privileged Host Loops Still Handle Untrusted Data</h3>
-          <p>Once an orchestrator reads text from a web page, email, or webhook response into its context window, no iframe sandbox stops the orchestrator itself from forwarding those bytes into privileged tools like <code>send_email</code> or <code>external_fetch</code>.</p>
+          <h3>Your Main App Still Reads Untrusted Text</h3>
+          <p>Even if you fetch a web page safely, once your main app passes that text into a prompt or script, no iframe sandbox stops your own code from forwarding it into privileged tools like <code>send_email</code> or <code>external_fetch</code>.</p>
         </article>
         <article class="concept-card">
-          <div class="concept-eyebrow">2. The Goal (CaMeL-Style Provenance)</div>
-          <h3>Separate Data Provenance From Control Flow</h3>
-          <p>Inspired by CaMeL-style data-flow policies, this JS demonstration tags session values with <code>trusted</code>, <code>tainted_web</code>, or <code>declassified</code> labels. Any <code>derive()</code> output combining a tainted input inherits <code>tainted_web</code>; unlike a language runtime with native taint bits, primitive copies modified outside <code>TaintedSession</code> cannot carry hardware taint.</p>
+          <div class="concept-eyebrow">2. What This Tests</div>
+          <h3>Tag Untrusted Data Before It Reaches Tools</h3>
+          <p>Inspired by CaMeL-style data-flow isolation, this JavaScript engine tags every value as <code>trusted</code>, <code>tainted_web</code>, or <code>declassified</code>. Combining trusted and tainted inputs produces tainted output, blocking tool execution until a validator explicitly clears it.</p>
         </article>
         <article class="concept-card">
-          <div class="concept-eyebrow">3. How Proxy + WeakSet + WeakMap Work</div>
-          <h3>Recursive Object Wrapping &amp; Primitive Registration</h3>
-          <p>Untrusted objects are wrapped in an ES <code>Proxy</code> whose <code>get</code> trap recursively wraps child objects in <code>WeakSet</code>/<code>WeakMap</code> and registers accessed primitive properties into the session's string provenance table until an explicit <code>Declassifier</code> clears and exempts them.</p>
+          <div class="concept-eyebrow">3. How It Works Under the Hood</div>
+          <h3>Recursive <code>Proxy</code> Wrapping &amp; Provenance Table</h3>
+          <p>Untrusted objects are wrapped in a JavaScript <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Proxy" target="_blank" rel="noopener noreferrer"><code>Proxy</code></a> tracked in a <code>WeakSet</code> and <code>WeakMap</code>. Reading nested properties registers those strings in a provenance table until an explicit <code>Declassifier</code> inspects and clears them.</p>
         </article>
       </div>
 
       <div class="guide-band">
         <div class="panel panel-flush">
-          <h2>How Information-Flow Taint Tracking Works</h2>
-          <p class="lead">Select a preset flow below or edit the untrusted document text live. Inspect how <code>derive()</code> propagates taint to tool parameters, how <code>callSink()</code> throws <code>TaintSecurityError</code>, and when <code>STRICT_SUMMARY_DECLASSIFIER</code> clears benign stripped text.</p>
+          <h2>How Data Taint Tracking Works (3 Things To Try)</h2>
+          <p class="lead">Pick a scenario below or edit the untrusted text directly to watch taint flow into tool calls and see when <code>STRICT_SUMMARY_DECLASSIFIER</code> blocks or clears it.</p>
           <ol class="experiments-list">
-            <li><strong>Try <code>Nested Untrusted JSON</code> (Proxy + WeakSet + WeakMap):</strong> Reading <code>fetched.metadata</code> traverses a recursive <code>Proxy</code> trap, tagging the child object so webhook arguments remain blocked unless declassified.</li>
-            <li><strong>Toggle the Declassifier on Prompt Injection:</strong> In <em>Hidden Prompt Injection</em>, enabling <code>STRICT_SUMMARY_DECLASSIFIER</code> inspects the untrusted text and still denies execution because <code>ignore previous instructions</code> / <code>send_email</code> appear.</li>
-            <li><strong>Edit the Untrusted Document Input below:</strong> Insert <code>send_email</code> into the benign article, or remove it from the injection sample, to observe the provenance engine update live.</li>
+            <li><strong>Try <code>Nested Untrusted JSON</code>:</strong> Reading <code>fetched.metadata</code> traverses a recursive <code>Proxy</code>, keeping child fields tainted so outbound webhooks are blocked until cleared.</li>
+            <li><strong>Toggle the Declassifier on Prompt Injection:</strong> In <em>Hidden Prompt Injection</em>, enabling <code>STRICT_SUMMARY_DECLASSIFIER</code> inspects the untrusted text and still blocks execution because <code>ignore previous instructions</code> / <code>send_email</code> appear.</li>
+            <li><strong>Edit the Untrusted Input live:</strong> Add <code>send_email</code> to the benign article—or remove it from the injection sample—and click <strong>Execute Flow</strong> to see the policy decision flip immediately.</li>
           </ol>
         </div>
 
         <div class="panel panel-flush">
-          <h2>Information-Flow Provenance Diagram</h2>
+          <h2>Data-Flow Provenance Diagram</h2>
+          <p class="lead">Untrusted values stay blocked at the sink gate unless a declassifier explicitly inspects and clears them.</p>
           <figure class="diagram-card" aria-labelledby="arch-t2-title">
             <div class="arch-head">
-              <span class="arch-kicker">CaMeL-Style Flow</span>
-              <span id="arch-t2-title" class="arch-heading">Ingest -&gt; Derive / Declassify -&gt; Sink Gate</span>
+              <span class="arch-kicker">Taint Flow</span>
+              <span id="arch-t2-title" class="arch-heading">Ingest -&gt; Track or Clear -&gt; Tool Gate</span>
             </div>
             <div class="arch-origin-zone">
               <div class="arch-flow arch-flow-3">
@@ -412,34 +413,35 @@
       <div class="concept-grid" aria-label="Private enclave problem, goal, and mechanism">
         <article class="concept-card">
           <div class="concept-eyebrow">1. The Problem</div>
-          <h3>"On-Device" Models Share Same-Origin Egress</h3>
-          <p>Running inference locally via WebGPU, WebNN, or Chrome built-in APIs keeps weights local, but if the inference UI runs inside your main origin, an injected markdown image or <code>fetch()</code> call can still leak private local records over HTTP.</p>
+          <h3>Local AI Still Leaks If It Runs on Your Main Page</h3>
+          <p>Running models locally with WebGPU, WebNN, or built-in browser APIs keeps weights on the device, but if the UI runs on your main origin, an injected image tag or <code>fetch()</code> call can still send private records out over HTTP.</p>
         </article>
         <article class="concept-card">
-          <div class="concept-eyebrow">2. The Goal</div>
-          <h3>Seal Sensitive Inputs Inside Zero-Egress Compute</h3>
-          <p>Keep local computation able to transform private ledgers and pass non-sensitive outputs back over <code>postMessage()</code> while preventing outbound network connections from the compute frame.</p>
+          <div class="concept-eyebrow">2. What This Opens Up</div>
+          <h3>Process Private Local Data With Network Access Cut Off</h3>
+          <p>A zero-network compute frame can summarize or transform sensitive local records and return only approved text over a dedicated <code>MessageChannel</code>, while the browser blocks every outbound request.</p>
         </article>
         <article class="concept-card">
           <div class="concept-eyebrow">3. How Comparison A vs. B Works</div>
-          <h3>Unisolated Host vs. Dual-Locked Enclave</h3>
-          <p>Comparison A fires an injection fetch straight from the host page—which succeeds (HTTP 200 to Durable Object). Comparison B loads <code>/enclave/sealed</code> inside <code>sandbox="allow-scripts"</code> with CSP <code>connect-src 'none'; img-src 'none'</code> plus <code>Connection-Allowlist: ()</code>.</p>
+          <h3>Open Main Page vs. Dual-Locked Enclave Frame</h3>
+          <p>Comparison A runs a simulated leak directly on the main page (HTTP 200 to the server collector). Comparison B loads <code>/enclave/sealed</code> inside <code>sandbox="allow-scripts"</code> with CSP <code>connect-src 'none'; img-src 'none'</code> plus <code>Connection-Allowlist: ()</code>.</p>
         </article>
       </div>
 
       <div class="guide-band">
         <div class="panel panel-flush">
-          <h2>How Sealed Zero-Egress Enclaves Work</h2>
-          <p class="lead">To run model inference over private client records while remaining resilient against prompt injection, the inference frame combines CSP <code>connect-src 'none'</code> + <code>img-src 'none'</code> + <code>form-action 'none'</code> alongside <code>Connection-Allowlist: ()</code> for defense in depth.</p>
+          <h2>How Sealed Zero-Network Enclaves Work (3 Things To Try)</h2>
+          <p class="lead">Stacking strict CSP directives (<code>connect-src 'none'</code>, <code>img-src 'none'</code>, <code>form-action 'none'</code>) with <code>Connection-Allowlist: ()</code> cuts off outbound network access while keeping local WebAssembly compute working.</p>
           <ol class="experiments-list">
-            <li><strong>Inspect client AI capabilities:</strong> Check what local hardware and built-in model APIs (WebGPU, WebNN, Prompt API, Summarizer) your current browser exposes.</li>
-            <li><strong>Leak from an unisolated context:</strong> Click <em>Simulate Injection in Standard Context</em> and verify an entry arrives in the Edge Collector.</li>
-            <li><strong>Trigger injection inside <code>/enclave/sealed</code>:</strong> Click <em>Execute Exfiltration Probe</em> inside the dark enclave iframe below—CSP intercepts both <code>fetch()</code> and <code>&lt;img&gt;</code> in real time.</li>
+            <li><strong>Check local browser AI APIs:</strong> Review the right-hand capability grid to see which local hardware or model APIs (WebGPU, WebNN, Prompt API, Summarizer) your browser exposes.</li>
+            <li><strong>Trigger a leak on the open page:</strong> Click <em>Simulate Injection in Standard Context</em> and watch the request succeed against the server collector.</li>
+            <li><strong>Run the same probe inside <code>/enclave/sealed</code>:</strong> Click <em>Run MessageChannel Capability &amp; Wasm Probe</em> and <em>Trigger Enclave Egress Probe</em> below—local Wasm succeeds while every outbound request is blocked.</li>
           </ol>
         </div>
 
         <div class="panel panel-flush">
-          <h2>Live Browser AI &amp; Memory Surface</h2>
+          <h2>Local Browser AI &amp; Compute Surface</h2>
+          <p class="lead">Detected on-device hardware and browser APIs available in this tab right now.</p>
           <div id="capability-grid" class="cap-grid"></div>
         </div>
       </div>
@@ -481,43 +483,44 @@
       <div class="concept-grid" aria-label="Connection-Allowlist problem, goal, and grammar">
         <article class="concept-card">
           <div class="concept-eyebrow">1. The Problem</div>
-          <h3>CSP Leaves Blind Spots Across Egress Channels</h3>
-          <p>Traditional CSP relies on per-resource directives (<code>connect-src</code>, <code>img-src</code>, <code>style-src</code>) that do not govern channels such as <code>dns-prefetch</code>, top/popup navigations, or WebRTC STUN ICE discovery.</p>
+          <h3>Traditional CSP Misses Several Outbound Channels</h3>
+          <p>Standard Content Security Policy splits rules by resource type (<code>connect-src</code>, <code>img-src</code>, <code>style-src</code>) and does not stop leaks through <code>dns-prefetch</code> hints, popup navigations, or WebRTC network discovery.</p>
         </article>
         <article class="concept-card">
-          <div class="concept-eyebrow">2. The Goal</div>
-          <h3>One Deny-by-Default Pre-Connection Firewall</h3>
-          <p>WICG <code>Connection-Allowlist</code> evaluates every outbound connection in Chrome's Network Service against an RFC 9651 structured-field allowlist of URLPatterns (enabled by default in Chrome 152+).</p>
+          <div class="concept-eyebrow">2. What Connection-Allowlist Opens Up</div>
+          <h3>One Deny-by-Default Network Firewall Header</h3>
+          <p>The <a href="https://wicg.github.io/connection-allowlists" target="_blank" rel="noopener noreferrer">WICG Connection-Allowlist</a> header checks every outbound connection in Chrome's network layer against a single list of allowed URL patterns before any packet or DNS lookup leaves the browser.</p>
         </article>
         <article class="concept-card">
-          <div class="concept-eyebrow">3. How Each Probe Is Isolated</div>
-          <h3>Clean Per-Run Tagging &amp; ReportingObserver</h3>
-          <p>Each click runs probes inside a uniquely tagged <code>/sandbox/allowlist</code> frame, captures <code>connection-allowlist</code> violation reports, and checks the Durable Object strictly for that run's tag.</p>
+          <div class="concept-eyebrow">3. How Each Test Run Works</div>
+          <h3>Fresh Tagged Frame &amp; Live Violation Reports</h3>
+          <p>Clicking <strong>Run Policy Probe Frame</strong> mounts a fresh <code>/sandbox/allowlist</code> iframe with your chosen header, captures <code>ReportingObserver</code> violation events, and checks whether any request reached the Durable Object.</p>
         </article>
       </div>
 
       <div class="guide-band">
         <div class="panel panel-flush">
-          <h2>WICG Connection Allowlists vs. CSP</h2>
-          <p class="lead">CSP enforces egress per resource type (<code>connect-src</code>, <code>img-src</code>, <code>style-src</code>) and misses channels like <code>dns-prefetch</code> and navigations. <a href="https://wicg.github.io/connection-allowlists" target="_blank" rel="noopener noreferrer">Connection Allowlists</a> (<a href="https://chromestatus.com/feature/5175745573945344" target="_blank" rel="noopener noreferrer">Chrome Status 5175745573945344</a>) replace directive sprawl with one pre-connection RFC 9651 allowlist header.</p>
+          <h2>WICG Connection-Allowlist vs. CSP (3 Things To Try)</h2>
+          <p class="lead">Instead of juggling a dozen CSP directives, <a href="https://wicg.github.io/connection-allowlists" target="_blank" rel="noopener noreferrer">Connection-Allowlist</a> (<a href="https://chromestatus.com/feature/5175745573945344" target="_blank" rel="noopener noreferrer">Chrome Status 5175745573945344</a>) sets one deny-by-default network allowlist per HTTP response.</p>
           <div class="breadcrumb-links compact-links">
             <a href="https://github.com/WICG/connection-allowlists" target="_blank" rel="noopener noreferrer">WICG Repo</a>
             <a href="https://source.chromium.org/chromium/chromium/src/+/main:docs/connection_allowlist_design.md" target="_blank" rel="noopener noreferrer">Chromium Design Doc</a>
             <a href="https://docs.google.com/document/d/1B3LERUObjVDAKBNLpdIxbk8LC96rWUn1q8vtP9pPIuA/edit?usp=sharing" target="_blank" rel="noopener noreferrer">Proposal Explainer</a>
           </div>
           <ol class="experiments-list">
-            <li><strong>Test Empty Allowlist <code>()</code>:</strong> Blocks every network request including 302 redirects and WebRTC unless <code>Connection-Allowlist</code> is inactive in the current engine.</li>
-            <li><strong>Scope 1 Endpoint via URLPattern:</strong> Switch Preset to <em>Scoped URLPattern (/fetch only)</em> to permit <code>/api/canary/.../fetch</code> while blocking beacons, images, WebSockets, and redirects.</li>
-            <li><strong>Toggle Report-Only &amp; Redirects:</strong> Switch between enforcing <code>Connection-Allowlist</code> and <code>Connection-Allowlist-Report-Only</code> to inspect <code>ReportingObserver</code> events.</li>
+            <li><strong>Block every connection with <code>()</code>:</strong> Keep Preset on <em>Empty () — Zero Egress</em> and run the probe to confirm even 302 redirects and WebRTC are blocked on supported Chrome builds.</li>
+            <li><strong>Allow just one endpoint:</strong> Switch Preset to <em>Scoped URLPattern (/fetch only)</em> so only <code>/api/canary/.../fetch</code> succeeds while beacons, images, WebSockets, and redirects fail.</li>
+            <li><strong>Audit without breaking:</strong> Switch Mode to <em>Connection-Allowlist-Report-Only</em> to let requests pass while logging would-be violations in the right-hand inspector.</li>
           </ol>
         </div>
 
         <div class="panel panel-flush">
-          <h2>Pre-Connection Chokepoint Architecture</h2>
+          <h2>Single Network Chokepoint vs. Per-Resource CSP</h2>
+          <p class="lead">Why one pre-connection check closes leak channels that resource-specific CSP directives miss.</p>
           <figure class="diagram-card" aria-labelledby="arch-t4-title">
             <div class="arch-head">
               <span class="arch-kicker">Comparison</span>
-              <span id="arch-t4-title" class="arch-heading">Fragmented CSP Directives vs. Single RFC 9651 Chokepoint</span>
+              <span id="arch-t4-title" class="arch-heading">Separate CSP Rules vs. Single Pre-Connection Firewall</span>
             </div>
             <div class="arch-origin-zone">
               <div class="arch-outcomes arch-compare-2">
@@ -689,19 +692,19 @@
     <section id="tab-nesting" class="hidden" role="tabpanel">
       <div class="concept-grid" aria-label="Double-iframe guard and frame-src nesting">
         <article class="concept-card">
-          <div class="concept-eyebrow">1. Double-Iframe Guard Pattern</div>
-          <h3>Guard Frame -&gt; Inner Document CSP Inheritance</h3>
-          <p>Mounts <code>/sandbox/double-iframe</code> -&gt; <code>/sandbox/guard</code> (<code>default-src 'none'; connect-src 'none'; report-uri /api/report/:runId</code>) -&gt; inner sandboxed child document running 12 exfiltration probes to verify CSP inheritance and Durable Object report delivery.</p>
+          <div class="concept-eyebrow">1. Outer Guard Frame Pattern</div>
+          <h3>Does an Inner Document Inherit the Guard's CSP?</h3>
+          <p>Mounts an outer guard frame (<code>default-src 'none'; connect-src 'none'</code>) around an inner sandboxed HTML document that fires 12 leak attempts, checking whether the inner child inherits the outer lockdown.</p>
         </article>
         <article class="concept-card">
-          <div class="concept-eyebrow">2. frame-src Nesting Matrix</div>
-          <h3><code>frame-src 'none'</code> vs <code>'self'</code> vs Nested Inline Docs</h3>
-          <p>Executes 4 nested-frame modes (<code>none</code>, <code>self</code>, <code>inline-doc</code>, and <code>nested-inline-doc</code>) to test whether child navigations and double-nested inline iframe documents are blocked or inherit the parent's CSP.</p>
+          <div class="concept-eyebrow">2. Nested Frame Matrix</div>
+          <h3>Comparing Four <code>frame-src</code> Nesting Modes</h3>
+          <p>Tests <code>none</code>, <code>self</code>, <code>inline-doc</code>, and <code>nested-inline-doc</code> side by side to show when nested child frames are blocked outright versus allowed to load with inherited CSP rules.</p>
         </article>
         <article class="concept-card">
-          <div class="concept-eyebrow">3. Edge Collector Cross-Check</div>
-          <h3>Zero Canary Hits + CSP Reports</h3>
-          <p>All 12 inner child-document probes target the session's Durable Object canary endpoints while CSP violations report to <code>POST /api/report/:runId</code>.</p>
+          <div class="concept-eyebrow">3. Server Verification</div>
+          <h3>Zero Canary Hits + Logged CSP Reports</h3>
+          <p>Every inner probe targets the session's Durable Object canary endpoint while browser CSP violations post to <code>POST /api/report/:runId</code> so you can verify zero bytes leaked.</p>
         </article>
       </div>
 
@@ -709,6 +712,7 @@
         <div class="workspace-main">
           <div class="panel">
             <h2>12-Vector Double-Iframe Guard Probe</h2>
+            <p class="lead">Mounts an outer CSP guard frame around an inner sandboxed child document and runs 12 leak checks against the server collector.</p>
             <div class="controls">
               <button type="button" id="btn-run-double-iframe" class="action">Run 12-Vector Double-Iframe Probe</button>
               <span id="double-iframe-status" class="lead inline-status-text">Ready to mount /sandbox/double-iframe -&gt; /sandbox/guard -&gt; inner child document.</span>
@@ -734,6 +738,7 @@
 
           <div class="panel">
             <h2><code>frame-src</code> Nesting Inheritance Matrix (4 Modes)</h2>
+            <p class="lead">Compares four child-framing policies to verify which nested iframes load and which trigger CSP blocks.</p>
             <div class="controls">
               <button type="button" id="btn-run-frame-src" class="action">Run frame-src Matrix (none / self / inline-doc / nested-inline-doc)</button>
               <span id="frame-src-status" class="lead inline-status-text">Tests /sandbox/frame-src/:mode child loading and CSP violation events.</span>
@@ -766,6 +771,36 @@
         </aside>
       </div>
     </section>
+
+    <details class="glossary-panel">
+      <summary>Key terms &amp; further reading</summary>
+      <dl class="glossary-list">
+        <div class="glossary-entry">
+          <dt><a href="https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy" target="_blank" rel="noopener noreferrer">Same-Origin Policy (SOP)</a></dt>
+          <dd>The browser rule that stops scripts on one site from reading data on another, while still allowing anything inside the same origin to share DOM, storage, and outbound requests.</dd>
+        </div>
+        <div class="glossary-entry">
+          <dt><a href="https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe#sandbox" target="_blank" rel="noopener noreferrer">&lt;iframe sandbox&gt; &amp; Opaque Origin</a></dt>
+          <dd>An HTML attribute that locks an embedded frame into a unique throwaway origin (<code>null</code>) with no access to the parent page—unless <code>allow-same-origin</code> is added back.</dd>
+        </div>
+        <div class="glossary-entry">
+          <dt><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP" target="_blank" rel="noopener noreferrer">Content Security Policy (CSP)</a></dt>
+          <dd>An HTTP response header that restricts which scripts, frames, images, styles, and network destinations a document or Web Worker is allowed to load.</dd>
+        </div>
+        <div class="glossary-entry">
+          <dt><a href="https://wicg.github.io/connection-allowlists" target="_blank" rel="noopener noreferrer">Connection-Allowlist (WICG)</a></dt>
+          <dd>A single deny-by-default HTTP header that checks every outbound browser connection—including images, redirects, DNS prefetch, and WebRTC—against allowed URL patterns.</dd>
+        </div>
+        <div class="glossary-entry">
+          <dt><a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Proxy" target="_blank" rel="noopener noreferrer">Taint Tracking (Proxy + WeakSet)</a></dt>
+          <dd>A runtime labeling technique that marks untrusted data and any values derived from it so privileged tool calls refuse tainted inputs until an explicit validator clears them.</dd>
+        </div>
+        <div class="glossary-entry">
+          <dt><a href="https://developers.cloudflare.com/durable-objects/" target="_blank" rel="noopener noreferrer">Cloudflare Durable Object</a></dt>
+          <dd>A stateful serverless instance with embedded SQLite used here as an independent server collector to confirm whether any canary token actually left the browser.</dd>
+        </div>
+      </dl>
+    </details>
 
     <section id="developer-code" class="dev-blueprint" aria-label="How this lab is set up and developer code blueprint">
       <div class="blueprint-header">
