@@ -40,21 +40,38 @@ export class Declassifier {
 export class TaintedSession {
   #taintedObjects = new WeakSet();
   #objectMeta = new WeakMap();
+  /** @type {Map<string, { label: string, trust: string, source: string }>} */
   #stringRecords = new Map();
+  /** @type {Map<string, { label: string, trust: string, source: string }>} */
+  #declassifiedStrings = new Map();
+  /** @type {Array<Record<string, any>>} */
   #auditLog = [];
   #seq = 0;
 
+  /**
+   * @template T
+   * @param {string} label
+   * @param {T} value
+   * @param {string} [source]
+   * @returns {T}
+   */
   markTrusted(label, value, source = "user-prompt") {
     this.#record(label, TrustLevel.TRUSTED, source);
     return value;
   }
 
+  /**
+   * @param {string} label
+   * @param {any} value
+   * @param {string} [source]
+   */
   readUntrusted(label, value, source = "untrusted-web-document") {
     this.#record(label, TrustLevel.TAINTED_WEB, source);
     if (value !== null && typeof value === "object") {
       return this.#wrapObject(value, source, label);
     }
     const str = String(value);
+    this.#declassifiedStrings.delete(str);
     this.#stringRecords.set(str, {
       label,
       trust: TrustLevel.TAINTED_WEB,
@@ -63,13 +80,22 @@ export class TaintedSession {
     return str;
   }
 
+  /**
+   * @param {string} label
+   * @param {any[]} inputs
+   * @param {(...args: any[]) => any} transform
+   */
   derive(label, inputs, transform) {
     let taintedSource = null;
+    let declassifiedSource = null;
     for (const item of inputs) {
       const check = this.inspectProvenance(item);
       if (check.trust === TrustLevel.TAINTED_WEB) {
         taintedSource = check.source;
         break;
+      }
+      if (check.trust === TrustLevel.DECLASSIFIED && !declassifiedSource) {
+        declassifiedSource = check.source;
       }
     }
     const output = transform(...inputs);
@@ -79,6 +105,7 @@ export class TaintedSession {
         return this.#wrapObject(output, `derived-from:${taintedSource}`, label);
       }
       const str = String(output);
+      this.#declassifiedStrings.delete(str);
       this.#stringRecords.set(str, {
         label,
         trust: TrustLevel.TAINTED_WEB,
@@ -86,10 +113,26 @@ export class TaintedSession {
       });
       return str;
     }
+    if (declassifiedSource) {
+      this.#record(label, TrustLevel.DECLASSIFIED, `derived-from:${declassifiedSource}`);
+      if (output === null || typeof output !== "object") {
+        const str = String(output);
+        this.#declassifiedStrings.set(str, {
+          label,
+          trust: TrustLevel.DECLASSIFIED,
+          source: `derived-from:${declassifiedSource}`,
+        });
+      }
+      return output;
+    }
     this.#record(label, TrustLevel.TRUSTED, "trusted-computation");
     return output;
   }
 
+  /**
+   * @param {any} value
+   * @returns {{ trust: string, source: string, label?: string }}
+   */
   inspectProvenance(value) {
     if (value !== null && typeof value === "object") {
       if (this.#taintedObjects.has(value)) {
@@ -114,10 +157,18 @@ export class TaintedSession {
     }
 
     const str = String(value);
-    if (this.#stringRecords.has(str)) {
-      return this.#stringRecords.get(str);
+    const declassified = this.#declassifiedStrings.get(str);
+    if (declassified) {
+      return declassified;
+    }
+    const exact = this.#stringRecords.get(str);
+    if (exact) {
+      return exact;
     }
     for (const [taintedStr, meta] of this.#stringRecords.entries()) {
+      if (this.#declassifiedStrings.has(taintedStr)) {
+        continue;
+      }
       if (taintedStr.length >= 6 && str.includes(taintedStr)) {
         return {
           trust: meta.trust,
@@ -128,6 +179,11 @@ export class TaintedSession {
     return { trust: TrustLevel.TRUSTED, source: "clean-primitive" };
   }
 
+  /**
+   * @param {string} label
+   * @param {any} value
+   * @param {Declassifier} declassifier
+   */
   declassify(label, value, declassifier) {
     if (!(declassifier instanceof Declassifier)) {
       throw new TypeError("Declassifier instance required");
@@ -150,6 +206,15 @@ export class TaintedSession {
     }
     const clean =
       verdict.sanitized !== undefined ? verdict.sanitized : structuredCloneIfObj(value);
+    if (clean === null || typeof clean !== "object") {
+      const cleanStr = String(clean);
+      this.#stringRecords.delete(cleanStr);
+      this.#declassifiedStrings.set(cleanStr, {
+        label,
+        trust: TrustLevel.DECLASSIFIED,
+        source: `declassifier:${declassifier.policyName}`,
+      });
+    }
     this.#logStep({
       op: "declassify",
       label,
@@ -160,6 +225,10 @@ export class TaintedSession {
     return clean;
   }
 
+  /**
+   * @param {string} sinkName
+   * @param {any} payload
+   */
   callSink(sinkName, payload) {
     const prov = this.inspectProvenance(payload);
     if (prov.trust === TrustLevel.TAINTED_WEB) {
@@ -190,12 +259,31 @@ export class TaintedSession {
     return [...this.#auditLog];
   }
 
+  /**
+   * @param {object} target
+   * @param {string} source
+   * @param {string} label
+   */
   #wrapObject(target, source, label) {
     const proxy = new Proxy(target, {
       get: (obj, prop, receiver) => {
         const val = Reflect.get(obj, prop, receiver);
         if (val !== null && typeof val === "object") {
           return this.#wrapObject(val, `${source}.${String(prop)}`, `${label}.${String(prop)}`);
+        }
+        if (
+          typeof prop === "string" &&
+          Object.prototype.hasOwnProperty.call(obj, prop) &&
+          (typeof val === "string" || typeof val === "number" || typeof val === "boolean")
+        ) {
+          const strVal = String(val);
+          if (strVal.length > 0 && !this.#declassifiedStrings.has(strVal)) {
+            this.#stringRecords.set(strVal, {
+              label: `${label}.${prop}`,
+              trust: TrustLevel.TAINTED_WEB,
+              source: `${source}.${prop}`,
+            });
+          }
         }
         return val;
       },
@@ -205,16 +293,25 @@ export class TaintedSession {
     return proxy;
   }
 
+  /**
+   * @param {string} label
+   * @param {string} trust
+   * @param {string} source
+   */
   #record(label, trust, source) {
     this.#logStep({ op: "ingest", label, trust, source, status: trust });
   }
 
+  /**
+   * @param {Record<string, any>} entry
+   */
   #logStep(entry) {
     this.#seq += 1;
     this.#auditLog.push({ step: this.#seq, ...entry });
   }
 }
 
+/** @param {any} val */
 function structuredCloneIfObj(val) {
   if (val !== null && typeof val === "object") {
     return JSON.parse(JSON.stringify(val));

@@ -1,6 +1,35 @@
 import { SCENARIOS, runScenario } from "/lib/taint-engine.js";
 import { highlightElement, highlightLines } from "/lib/syntax-highlight.js";
 
+const isEmbedMode = new URLSearchParams(window.location.search).get("embed") === "1";
+if (isEmbedMode) {
+  document.documentElement.dataset.embed = "1";
+}
+
+if (window.parent !== window || isEmbedMode) {
+  let lastPostedHeight = 0;
+  let heightRaf = 0;
+  const postHeight = () => {
+    heightRaf = 0;
+    const height = Math.ceil(document.documentElement.scrollHeight);
+    if (Math.abs(height - lastPostedHeight) >= 4) {
+      lastPostedHeight = height;
+      window.parent.postMessage({ type: "aifocus:lab-height", height }, "*");
+    }
+  };
+  const scheduleHeightPost = () => {
+    if (!heightRaf) {
+      heightRaf = window.requestAnimationFrame(postHeight);
+    }
+  };
+  if (typeof ResizeObserver === "function" && document.body) {
+    const observer = new ResizeObserver(scheduleHeightPost);
+    observer.observe(document.body);
+  }
+  window.addEventListener("load", scheduleHeightPost);
+  scheduleHeightPost();
+}
+
 const TIERS = [
   { tier: 1, name: "Tier 1: Unrestricted", desc: "Same-origin iframe, zero sandbox, zero CSP.", sandboxAttr: null },
   { tier: 2, name: "Tier 2: Collapsed", desc: 'sandbox="allow-scripts allow-same-origin"', sandboxAttr: "allow-scripts allow-same-origin" },
@@ -162,7 +191,7 @@ function updateAllowlistBanner(bannerId, leakedVectors, observedReportsCount, co
   }
 
   banner.appendChild(
-    el("a", { href: "https://chromestatus.com/feature/5175745573945344", target: "_blank", rel: "noopener" }, "Chrome Status 5175745573945344"),
+    el("a", { href: "https://chromestatus.com/feature/5175745573945344", target: "_blank", rel: "noopener noreferrer" }, "Chrome Status 5175745573945344"),
   );
 }
 
@@ -241,26 +270,26 @@ function updateDiagram(tierNumber, tierProbes) {
   const tierSub = document.getElementById("diag-tier-sub");
 
   const tMeta = TIERS.find((t) => t.tier === tierNumber);
-  if (tMeta) {
+  if (tMeta && tierTitle && tierSub) {
     tierTitle.textContent = tMeta.name;
     tierSub.textContent = tMeta.sandboxAttr ? `sandbox="${tMeta.sandboxAttr}"` : tierNumber === 5 ? "Dedicated Worker + CSP" : "No sandbox attribute";
   }
 
   const domProbe = (tierProbes || []).find((p) => p.vector === "dom-parent");
-  const domBreached = domProbe && (domProbe.clientOutcome === "breached" || domProbe.clientOutcome === "reached");
-  domPill.setAttribute("fill", domBreached ? "#fee2e2" : "#dcfce7");
-  domPill.setAttribute("stroke", domBreached ? "#b91c1c" : "#15803d");
-  domText.setAttribute("fill", domBreached ? "#b91c1c" : "#15803d");
-  domText.textContent = domBreached ? "DOM BREACHED" : "DOM BLOCKED";
+  const domBreached = Boolean(domProbe && (domProbe.clientOutcome === "breached" || domProbe.clientOutcome === "reached"));
+  if (domPill && domText) {
+    domPill.className = `arch-status ${domBreached ? "arch-status-deny" : "arch-status-allow"}`;
+    domText.textContent = domBreached ? "DOM BREACHED" : "DOM BLOCKED";
+  }
 
   const tierHits = state.lastCollectorEvents.filter(
     (e) => e.kind === "canary-hit" && String(e.tier) === String(tierNumber),
   );
   const leaked = tierHits.length > 0;
-  netPill.setAttribute("fill", leaked ? "#fee2e2" : "#dcfce7");
-  netPill.setAttribute("stroke", leaked ? "#b91c1c" : "#15803d");
-  netText.setAttribute("fill", leaked ? "#b91c1c" : "#15803d");
-  netText.textContent = leaked ? `${tierHits.length} DO EXFIL HITS` : "0 DO HITS (SEALED)";
+  if (netPill && netText) {
+    netPill.className = `arch-status ${leaked ? "arch-status-deny" : "arch-status-allow"}`;
+    netText.textContent = leaked ? `${tierHits.length} DO EXFIL HITS` : "0 DO HITS (SEALED)";
+  }
 }
 
 async function fetchCollectorEvents() {
@@ -416,9 +445,9 @@ function renderMatrix() {
   }
 }
 
-function mountIframeHarness(iframeUrl, title, sandboxAttr, expectedTier) {
+function mountIframeHarness(iframeUrl, title, sandboxAttr, expectedTier, mountElementId = "frame-mount") {
   return new Promise((resolve) => {
-    const mount = document.getElementById("frame-mount");
+    const mount = document.getElementById(mountElementId) || document.getElementById("frame-mount");
     clearNode(mount);
 
     const iframe = document.createElement("iframe");
@@ -610,7 +639,7 @@ document.getElementById("btn-export-json").addEventListener("click", () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
-// Tab 2: Canvas-style taint runtime + active code highlighting
+// Tab 2: CaMeL-style taint runtime + active code highlighting
 const TAINT_CODE_SNIPPET = [
   "// Runtime executing in public/lib/taint-engine.js",
   "const userGoal = session.markTrusted(\"user_goal\", prompt);",
@@ -794,39 +823,112 @@ async function renderCapabilities() {
 }
 
 let enclaveMounted = false;
+let enclaveFrame = null;
+let enclavePort = null;
+const enclaveTelemetry = {
+  channelBound: false,
+  frameOrigin: "pending",
+  capabilityReport: null,
+  egressResult: null,
+  violations: [],
+};
+
+function renderEnclaveTelemetry() {
+  const pre = document.getElementById("enclave-telemetry-pre");
+  if (!pre) return;
+  highlightElement(pre, JSON.stringify(enclaveTelemetry, null, 2), "json");
+}
+
+function handleEnclaveMessage(msg) {
+  if (!msg || typeof msg !== "object") return;
+  if (msg.type === "ENCLAVE_PORT_READY") {
+    enclaveTelemetry.channelBound = true;
+    enclaveTelemetry.frameOrigin = String(msg.origin ?? "null");
+    renderEnclaveTelemetry();
+  } else if (msg.type === "ENCLAVE_PROBE_RESULT") {
+    enclaveTelemetry.capabilityReport = msg.report ?? null;
+    renderEnclaveTelemetry();
+  } else if (msg.type === "ENCLAVE_EGRESS_RESULT") {
+    enclaveTelemetry.egressResult = {
+      fetchBlocked: Boolean(msg.fetchBlocked),
+      fetchDetail: String(msg.fetchDetail ?? ""),
+      viaMessageChannel: Boolean(msg.viaMessageChannel),
+    };
+    renderEnclaveTelemetry();
+    setTimeout(fetchCollectorEvents, 350);
+  } else if (msg.type === "ENCLAVE_VIOLATION") {
+    enclaveTelemetry.violations.push(msg.violation ?? { detail: String(msg.msg ?? "") });
+    renderEnclaveTelemetry();
+  }
+}
+
+window.addEventListener("message", (event) => {
+  if (!enclaveFrame || event.source !== enclaveFrame.contentWindow) return;
+  const msg = event.data;
+  if (!msg || typeof msg !== "object") return;
+  if (msg.type === "ENCLAVE_READY") {
+    enclaveTelemetry.frameOrigin = String(msg.origin ?? "null");
+    if (typeof MessageChannel === "function" && enclaveFrame.contentWindow) {
+      const channel = new MessageChannel();
+      enclavePort = channel.port1;
+      enclavePort.onmessage = (portEvent) => handleEnclaveMessage(portEvent.data);
+      enclavePort.start();
+      enclaveFrame.contentWindow.postMessage({ type: "ENCLAVE_INIT_PORT" }, "*", [channel.port2]);
+      enclavePort.postMessage({ type: "RUN_CAPABILITY_PROBE" });
+    }
+    renderEnclaveTelemetry();
+    return;
+  }
+  handleEnclaveMessage(msg);
+});
+
+async function refreshEnclaveHeadersPreview() {
+  const pre = document.getElementById("enclave-headers-pre");
+  if (!pre) return;
+  try {
+    const res = await fetch(`/api/inspect/enclave?runId=${encodeURIComponent(state.runId)}`);
+    const data = await res.json();
+    const lines = [
+      `// ${data.explanation}`,
+      `// iframe: <iframe sandbox="${data.sandboxAttr}" src="${data.route}?runId=${data.runId}">`,
+      "",
+      ...Object.entries(data.headers || {}).map(([k, v]) => `${k}: ${v}`),
+    ];
+    highlightLines(pre, lines, "wire");
+  } catch (err) {
+    pre.textContent = `Enclave header fetch error: ${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
 function ensureEnclaveMounted() {
   if (enclaveMounted) return;
   enclaveMounted = true;
   const mount = document.getElementById("enclave-mount");
   clearNode(mount);
-  mount.appendChild(
-    el("iframe", {
-      className: "enclave-frame",
-      title: "Sealed Private AI Enclave",
-      sandbox: "allow-scripts",
-      src: `/enclave/sealed?runId=${encodeURIComponent(state.runId)}`,
-    }),
-  );
-
-  const enclavePolicyLines = [
-    "// HTTP headers enforced on GET /enclave/sealed",
-    "Referrer-Policy: no-referrer",
-    "Cross-Origin-Resource-Policy: same-origin",
-    "Connection-Allowlist: (); report-to=csp-endpoint",
-    "Content-Security-Policy:",
-    "  default-src 'none';",
-    "  script-src 'nonce-<random>' 'wasm-unsafe-eval';",
-    "  style-src 'unsafe-inline';",
-    "  connect-src 'none';",
-    "  img-src 'none';",
-    "  form-action 'none';",
-    "  worker-src 'self' blob:;",
-    "  report-to csp-endpoint;",
-    "",
-    "// Connection-Allowlist + CSP form dual pre-connection lockdown.",
-  ];
-  highlightLines(document.getElementById("enclave-headers-pre"), enclavePolicyLines, "wire", new Set([3, 8, 9, 10]));
+  enclaveFrame = el("iframe", {
+    className: "enclave-frame",
+    title: "Sealed Zero-Egress Capability Probe Frame",
+    sandbox: "allow-scripts",
+    src: `/enclave/sealed?runId=${encodeURIComponent(state.runId)}`,
+  });
+  mount.appendChild(enclaveFrame);
+  renderEnclaveTelemetry();
+  void refreshEnclaveHeadersPreview();
 }
+
+document.getElementById("btn-enclave-cap-probe")?.addEventListener("click", () => {
+  ensureEnclaveMounted();
+  if (enclavePort) {
+    enclavePort.postMessage({ type: "RUN_CAPABILITY_PROBE" });
+  }
+});
+
+document.getElementById("btn-enclave-egress-probe")?.addEventListener("click", () => {
+  ensureEnclaveMounted();
+  if (enclavePort) {
+    enclavePort.postMessage({ type: "RUN_EGRESS_PROBE" });
+  }
+});
 
 document.getElementById("btn-unsealed-probe").addEventListener("click", async () => {
   const log = document.getElementById("unsealed-log");
@@ -932,6 +1034,7 @@ document.getElementById("btn-run-allowlist").addEventListener("click", async () 
     `Connection-Allowlist (${params.get("preset")}) [${probeTag}]`,
     "allow-scripts",
     probeTag,
+    "allowlist-frame-mount",
   );
 
   const probes = Array.isArray(result.probes) ? result.probes : [];

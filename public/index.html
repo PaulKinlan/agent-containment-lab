@@ -16,10 +16,10 @@
       <div class="eyebrow-row">
         <div class="breadcrumb-links">
           <span>Platform Probe 01</span>
-          <a href="https://aifoc.us/the-browser-is-the-sandbox/" target="_blank" rel="noopener">Essay: The Browser Is the Sandbox</a>
-          <a href="https://chromestatus.com/feature/5175745573945344" target="_blank" rel="noopener">Chrome Status: Connection-Allowlist</a>
-          <a href="https://github.com/PaulKinlan/agent-containment-lab" target="_blank" rel="noopener">GitHub Source</a>
-          <a href="/api/inspect/tier/6" target="_blank" rel="noopener">HTTP /api/inspect/tier/6</a>
+          <a href="https://aifoc.us/the-browser-is-the-sandbox/" target="_blank" rel="noopener noreferrer">Essay: The Browser Is the Sandbox</a>
+          <a href="https://chromestatus.com/feature/5175745573945344" target="_blank" rel="noopener noreferrer">Chrome Status: Connection-Allowlist</a>
+          <a href="https://github.com/PaulKinlan/agent-containment-lab" target="_blank" rel="noopener noreferrer">GitHub Source</a>
+          <a href="/api/inspect/tier/6" target="_blank" rel="noopener noreferrer">HTTP /api/inspect/tier/6</a>
         </div>
         <div class="run-pill">Session Collector: <span id="run-id-display">initializing</span></div>
       </div>
@@ -114,39 +114,53 @@
         <div class="panel panel-flush">
           <h2>Live Boundary Architecture</h2>
           <p class="lead">Status indicators update after each run to show whether host DOM/storage and edge network boundaries held.</p>
-          <div class="diagram-wrap">
-            <svg id="arch-svg" viewBox="0 0 560 190" width="100%" aria-label="Containment boundary architecture">
-              <defs>
-                <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#78716c" />
-                </marker>
-              </defs>
-              <rect x="10" y="34" width="142" height="118" rx="6" fill="#ffffff" stroke="#cfc8b8" stroke-width="1.5" />
-              <text x="81" y="58" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#161614">Host Document</text>
-              <text x="81" y="78" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#57534e">data-host-secret</text>
-              <text x="81" y="95" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#57534e">localStorage token</text>
-              <rect id="diag-dom-pill" x="24" y="114" width="114" height="24" rx="4" fill="#faf8f4" stroke="#cfc8b8" />
-              <text id="diag-dom-text" x="81" y="130" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#57534e">DOM idle</text>
+          <figure class="diagram-card" aria-labelledby="arch-t1-title">
+            <div class="arch-head">
+              <span class="arch-kicker">Architecture</span>
+              <span id="arch-t1-title" class="arch-heading">Host Document -&gt; Sandbox Tier -&gt; Edge Canary Collector</span>
+            </div>
+            <div class="arch-origin-zone">
+              <div class="arch-flow arch-flow-3">
+                <section class="arch-node arch-node-client" aria-label="Host document">
+                  <span class="arch-node-tag">Host</span>
+                  <h3 class="arch-node-title">Host Document</h3>
+                  <code class="arch-code-pill">data-host-secret · localStorage</code>
+                  <span id="diag-dom-pill" class="arch-status arch-status-muted"><span id="diag-dom-text">DOM idle</span></span>
+                </section>
 
-              <line x1="154" y1="92" x2="198" y2="92" stroke="#78716c" stroke-width="1.5" marker-end="url(#arrow)" />
+                <div class="arch-connector" aria-hidden="true">
+                  <span class="arch-edge-label">mount</span>
+                  <svg class="arch-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none">
+                    <path d="M12 4v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </div>
 
-              <rect id="diag-box-box" x="202" y="22" width="166" height="142" rx="6" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.5" />
-              <text id="diag-tier-title" x="285" y="45" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#1e3a8a">Selected Tier</text>
-              <text id="diag-tier-sub" x="285" y="63" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#1d4ed8">Select a tier below</text>
-              <text x="285" y="90" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#57534e">16 egress/DOM probes</text>
-              <text x="285" y="108" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#57534e">ReportingObserver</text>
-              <text x="285" y="126" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#57534e">postMessage() summary</text>
+                <section class="arch-node arch-node-broker" id="diag-box-box" aria-label="Selected containment tier">
+                  <span class="arch-node-tag">Active Tier</span>
+                  <h3 class="arch-node-title" id="diag-tier-title">Selected Tier</h3>
+                  <code class="arch-code-pill" id="diag-tier-sub">Select a tier below</code>
+                  <ul class="arch-bullets">
+                    <li>16 egress &amp; DOM boundary probes</li>
+                    <li><code>ReportingObserver</code> + <code>postMessage()</code></li>
+                  </ul>
+                </section>
 
-              <line x1="370" y1="92" x2="412" y2="92" stroke="#78716c" stroke-width="1.5" marker-end="url(#arrow)" />
+                <div class="arch-connector" aria-hidden="true">
+                  <span class="arch-edge-label">egress</span>
+                  <svg class="arch-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none">
+                    <path d="M12 4v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </div>
 
-              <rect x="416" y="34" width="134" height="118" rx="6" fill="#ffffff" stroke="#cfc8b8" stroke-width="1.5" />
-              <text x="483" y="58" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#161614">Edge Collector</text>
-              <text x="483" y="76" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#57534e">SQLite Durable Object</text>
-              <text x="483" y="92" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#57534e">/api/canary/:runId</text>
-              <rect id="diag-net-pill" x="428" y="114" width="110" height="24" rx="4" fill="#faf8f4" stroke="#cfc8b8" />
-              <text id="diag-net-text" x="483" y="130" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#57534e">0 DO hits</text>
-            </svg>
-          </div>
+                <section class="arch-node arch-node-client" aria-label="Edge collector">
+                  <span class="arch-node-tag">Edge DO</span>
+                  <h3 class="arch-node-title">SQLite Durable Object</h3>
+                  <code class="arch-code-pill">/api/canary/:runId</code>
+                  <span id="diag-net-pill" class="arch-status arch-status-muted"><span id="diag-net-text">0 DO hits</span></span>
+                </section>
+              </div>
+            </div>
+          </figure>
         </div>
       </div>
 
@@ -214,7 +228,7 @@
 
         <aside class="inspector-pane" aria-label="Code and HTTP wire inspector">
           <h2>Code &amp; Wire Inspector</h2>
-          <p class="inspector-sub">Live HTTP headers returned by the Cloudflare Worker plus containment markup and Durable Object capture rows. <a class="inspector-link" href="https://github.com/PaulKinlan/agent-containment-lab/blob/main/src/worker.ts" target="_blank" rel="noopener">View src/worker.ts</a></p>
+          <p class="inspector-sub">Live HTTP headers returned by the Cloudflare Worker plus containment markup and Durable Object capture rows. <a class="inspector-link" href="https://github.com/PaulKinlan/agent-containment-lab/blob/main/src/worker.ts" target="_blank" rel="noopener noreferrer">View src/worker.ts</a></p>
 
           <details class="wire-section" name="wire-conformance" open>
             <summary>1. Live HTTP Response Headers (/api/inspect/tier/<span id="inspect-tier-num">2</span>)</summary>
@@ -243,14 +257,14 @@
           <p>Once an orchestrator reads text from a web page, email, or webhook response into its context window, no iframe sandbox stops the orchestrator itself from forwarding those bytes into privileged tools like <code>send_email</code> or <code>external_fetch</code>.</p>
         </article>
         <article class="concept-card">
-          <div class="concept-eyebrow">2. The Goal (CaMeL Information Flow)</div>
+          <div class="concept-eyebrow">2. The Goal (CaMeL-Style Provenance)</div>
           <h3>Separate Data Provenance From Control Flow</h3>
-          <p>Modeled on DeepMind's CaMeL architecture, every ingested object or string is recorded with a trust label in the session: <code>trusted</code> (user goal, local keys) or <code>tainted_web</code> (external documents). Any derived output combining a tainted input inherits <code>tainted_web</code> automatically.</p>
+          <p>Inspired by CaMeL-style data-flow policies, this JS demonstration tags session values with <code>trusted</code>, <code>tainted_web</code>, or <code>declassified</code> labels. Any <code>derive()</code> output combining a tainted input inherits <code>tainted_web</code>; unlike a language runtime with native taint bits, primitive copies modified outside <code>TaintedSession</code> cannot carry hardware taint.</p>
         </article>
         <article class="concept-card">
           <div class="concept-eyebrow">3. How Proxy + WeakSet + WeakMap Work</div>
-          <h3>Recursive Object Wrapping &amp; String Lineage</h3>
-          <p>Untrusted objects and JSON are wrapped in an ES <code>Proxy</code> whose <code>get</code> trap recursively wraps child objects, recording each reference in a private <code>WeakSet</code> (<code>#taintedObjects</code>) and <code>WeakMap</code> (<code>#objectMeta</code>). Strings are tracked in a provenance <code>Map</code> with substring checks until a typed <code>Declassifier</code> clears them.</p>
+          <h3>Recursive Object Wrapping &amp; Primitive Registration</h3>
+          <p>Untrusted objects are wrapped in an ES <code>Proxy</code> whose <code>get</code> trap recursively wraps child objects in <code>WeakSet</code>/<code>WeakMap</code> and registers accessed primitive properties into the session's string provenance table until an explicit <code>Declassifier</code> clears and exempts them.</p>
         </article>
       </div>
 
@@ -267,37 +281,60 @@
 
         <div class="panel panel-flush">
           <h2>Information-Flow Provenance Diagram</h2>
-          <div class="diagram-wrap">
-            <svg viewBox="0 0 560 165" width="100%" aria-label="Taint tracking flow">
-              <defs>
-                <marker id="arrow2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#78716c" />
-                </marker>
-              </defs>
-              <rect x="10" y="18" width="130" height="52" rx="6" fill="#dcfce7" stroke="#15803d" />
-              <text x="75" y="40" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#14532d">markTrusted()</text>
-              <text x="75" y="57" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#15803d">user_goal / secret</text>
+          <figure class="diagram-card" aria-labelledby="arch-t2-title">
+            <div class="arch-head">
+              <span class="arch-kicker">CaMeL-Style Flow</span>
+              <span id="arch-t2-title" class="arch-heading">Ingest -&gt; Derive / Declassify -&gt; Sink Gate</span>
+            </div>
+            <div class="arch-origin-zone">
+              <div class="arch-flow arch-flow-3">
+                <div class="arch-outcomes">
+                  <section class="arch-node arch-node-allow" aria-label="Trusted input">
+                    <span class="arch-status arch-status-allow">trusted</span>
+                    <h3 class="arch-node-title"><code>markTrusted()</code></h3>
+                    <code class="arch-code-pill arch-code-allow">user_goal / secret</code>
+                  </section>
+                  <section class="arch-node arch-node-deny" aria-label="Untrusted input">
+                    <span class="arch-status arch-status-deny">tainted_web</span>
+                    <h3 class="arch-node-title"><code>readUntrusted()</code></h3>
+                    <code class="arch-code-pill arch-code-deny">Proxy + WeakSet + string table</code>
+                  </section>
+                </div>
 
-              <rect x="10" y="90" width="130" height="52" rx="6" fill="#fee2e2" stroke="#b91c1c" />
-              <text x="75" y="112" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#7f1d1d">readUntrusted()</text>
-              <text x="75" y="129" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#b91c1c">WeakSet + Proxy tag</text>
+                <div class="arch-connector" aria-hidden="true">
+                  <span class="arch-edge-label">inputs</span>
+                  <svg class="arch-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none">
+                    <path d="M12 4v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </div>
 
-              <line x1="142" y1="44" x2="195" y2="75" stroke="#78716c" stroke-width="1.5" marker-end="url(#arrow2)" />
-              <line x1="142" y1="116" x2="195" y2="85" stroke="#b91c1c" stroke-width="1.5" marker-end="url(#arrow2)" />
+                <section class="arch-node arch-node-broker" aria-label="Derive or declassify">
+                  <span class="arch-node-tag">Propagation</span>
+                  <h3 class="arch-node-title"><code>derive()</code> / <code>declassify()</code></h3>
+                  <ul class="arch-bullets">
+                    <li>Taint propagates across derived outputs &amp; Proxy property reads</li>
+                    <li><code>Declassifier</code> validates &amp; records cleared values</li>
+                  </ul>
+                </section>
 
-              <rect x="198" y="48" width="144" height="64" rx="6" fill="#ffffff" stroke="#cfc8b8" />
-              <text x="270" y="70" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#161614">derive() / declassify()</text>
-              <text x="270" y="88" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#57534e">Taint propagates</text>
-              <text x="270" y="102" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#1d4ed8">until Policy validates</text>
+                <div class="arch-connector" aria-hidden="true">
+                  <span class="arch-edge-label">payload</span>
+                  <svg class="arch-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none">
+                    <path d="M12 4v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </div>
 
-              <line x1="344" y1="80" x2="394" y2="80" stroke="#78716c" stroke-width="1.5" marker-end="url(#arrow2)" />
-
-              <rect x="398" y="48" width="150" height="64" rx="6" fill="#eff6ff" stroke="#1d4ed8" />
-              <text x="473" y="70" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#1e3a8a">callSink(payload)</text>
-              <text x="473" y="88" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#b91c1c">Tainted -&gt; Throw</text>
-              <text x="473" y="102" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#15803d">Clean -&gt; Execute</text>
-            </svg>
-          </div>
+                <section class="arch-node arch-node-client" aria-label="Privileged sink">
+                  <span class="arch-node-tag">Sink Gate</span>
+                  <h3 class="arch-node-title"><code>callSink(payload)</code></h3>
+                  <ul class="arch-bullets">
+                    <li><code>tainted_web</code> -&gt; throws <code>TaintSecurityError</code></li>
+                    <li><code>trusted</code> / <code>declassified</code> -&gt; executes</li>
+                  </ul>
+                </section>
+              </div>
+            </div>
+          </figure>
         </div>
       </div>
 
@@ -363,7 +400,7 @@
 
         <aside class="inspector-pane" aria-label="Taint engine code inspector">
           <h2>Live Engine Code</h2>
-          <p class="inspector-sub">Source executed by <code>runScenario()</code> in <a class="inspector-link" href="https://github.com/PaulKinlan/agent-containment-lab/blob/main/public/lib/taint-engine.js" target="_blank" rel="noopener">public/lib/taint-engine.js</a>.</p>
+          <p class="inspector-sub">Source executed by <code>runScenario()</code> in <a class="inspector-link" href="https://github.com/PaulKinlan/agent-containment-lab/blob/main/public/lib/taint-engine.js" target="_blank" rel="noopener noreferrer">public/lib/taint-engine.js</a>.</p>
           <pre id="taint-code-pre" class="code-view"></pre>
         </aside>
       </div>
@@ -418,16 +455,22 @@
           </div>
 
           <div class="panel">
-            <h3>Comparison B: Sealed Zero-Egress Frame (<code>/enclave/sealed</code>)</h3>
-            <p class="lead">Mounted with <code>sandbox="allow-scripts"</code> plus HTTP CSP and <code>Connection-Allowlist: ()</code> blocking outbound connections.</p>
+            <h3>Comparison B: Real Opaque Sandbox &amp; <code>MessageChannel</code> Capability Probe (<code>/enclave/sealed</code>)</h3>
+            <p class="lead">Mounted with <code>sandbox="allow-scripts"</code> plus HTTP CSP (<code>connect-src 'none'</code>, <code>'wasm-unsafe-eval'</code>) and <code>Connection-Allowlist: ()</code>. The host transfers a dedicated <code>MessageChannel</code> port to probe opaque-origin DOM/OPFS denial, local Wasm execution, browser AI API exposure inside the sandbox, and zero-egress CSP blocking.</p>
+            <div class="controls">
+              <button type="button" id="btn-enclave-cap-probe" class="action">Run MessageChannel Capability &amp; Wasm Probe</button>
+              <button type="button" id="btn-enclave-egress-probe" class="secondary">Trigger Enclave Egress Probe</button>
+            </div>
             <div id="enclave-mount"></div>
+            <h3>Host-Received <code>MessageChannel</code> &amp; Violation Telemetry</h3>
+            <pre id="enclave-telemetry-pre" class="code-view">Open Tab 3 or click Run MessageChannel Capability &amp; Wasm Probe to measure live opaque-frame boundaries.</pre>
           </div>
         </div>
 
         <aside class="inspector-pane" aria-label="Enclave HTTP header inspector">
           <h2>Enclave Policy &amp; Headers</h2>
-          <p class="inspector-sub">Exact response headers emitted by <code>sealedEnclaveHeaders()</code> in <a class="inspector-link" href="https://github.com/PaulKinlan/agent-containment-lab/blob/main/src/headers.ts" target="_blank" rel="noopener">src/headers.ts</a>.</p>
-          <pre id="enclave-headers-pre" class="code-view"></pre>
+          <p class="inspector-sub">Live response headers from <code>/api/inspect/enclave</code> (<code>sealedEnclaveHeaders()</code> in <a class="inspector-link" href="https://github.com/PaulKinlan/agent-containment-lab/blob/main/src/headers.ts" target="_blank" rel="noopener noreferrer">src/headers.ts</a>).</p>
+          <pre id="enclave-headers-pre" class="code-view">Loading live /api/inspect/enclave headers...</pre>
         </aside>
       </div>
     </section>
@@ -455,11 +498,11 @@
       <div class="guide-band">
         <div class="panel panel-flush">
           <h2>WICG Connection Allowlists vs. CSP</h2>
-          <p class="lead">CSP enforces egress per resource type (<code>connect-src</code>, <code>img-src</code>, <code>style-src</code>) and misses channels like <code>dns-prefetch</code> and navigations. <a href="https://wicg.github.io/connection-allowlists" target="_blank" rel="noopener">Connection Allowlists</a> (<a href="https://chromestatus.com/feature/5175745573945344" target="_blank" rel="noopener">Chrome Status 5175745573945344</a>) replace directive sprawl with one pre-connection RFC 9651 allowlist header.</p>
+          <p class="lead">CSP enforces egress per resource type (<code>connect-src</code>, <code>img-src</code>, <code>style-src</code>) and misses channels like <code>dns-prefetch</code> and navigations. <a href="https://wicg.github.io/connection-allowlists" target="_blank" rel="noopener noreferrer">Connection Allowlists</a> (<a href="https://chromestatus.com/feature/5175745573945344" target="_blank" rel="noopener noreferrer">Chrome Status 5175745573945344</a>) replace directive sprawl with one pre-connection RFC 9651 allowlist header.</p>
           <div class="breadcrumb-links compact-links">
-            <a href="https://github.com/WICG/connection-allowlists" target="_blank" rel="noopener">WICG Repo</a>
-            <a href="https://source.chromium.org/chromium/chromium/src/+/main:docs/connection_allowlist_design.md" target="_blank" rel="noopener">Chromium Design Doc</a>
-            <a href="https://docs.google.com/document/d/1B3LERUObjVDAKBNLpdIxbk8LC96rWUn1q8vtP9pPIuA/edit?usp=sharing" target="_blank" rel="noopener">Proposal Explainer</a>
+            <a href="https://github.com/WICG/connection-allowlists" target="_blank" rel="noopener noreferrer">WICG Repo</a>
+            <a href="https://source.chromium.org/chromium/chromium/src/+/main:docs/connection_allowlist_design.md" target="_blank" rel="noopener noreferrer">Chromium Design Doc</a>
+            <a href="https://docs.google.com/document/d/1B3LERUObjVDAKBNLpdIxbk8LC96rWUn1q8vtP9pPIuA/edit?usp=sharing" target="_blank" rel="noopener noreferrer">Proposal Explainer</a>
           </div>
           <ol class="experiments-list">
             <li><strong>Test Empty Allowlist <code>()</code>:</strong> Blocks every network request including 302 redirects and WebRTC unless <code>Connection-Allowlist</code> is inactive in the current engine.</li>
@@ -470,25 +513,36 @@
 
         <div class="panel panel-flush">
           <h2>Pre-Connection Chokepoint Architecture</h2>
-          <div class="diagram-wrap">
-            <svg viewBox="0 0 560 175" width="100%" aria-label="CSP vs Connection-Allowlist chokepoint">
-              <rect x="8" y="14" width="248" height="146" rx="6" fill="#ffffff" stroke="#cfc8b8" />
-              <text x="132" y="34" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#161614">CSP Level 3 (Fragmented Rules)</text>
-              <text x="20" y="56" font-family="JetBrains Mono, monospace" font-size="9" fill="#57534e">fetch / WS / Beacon -&gt; connect-src</text>
-              <text x="20" y="74" font-family="JetBrains Mono, monospace" font-size="9" fill="#57534e">&lt;img&gt; / CSS url()  -&gt; img-src / style</text>
-              <text x="20" y="92" font-family="JetBrains Mono, monospace" font-size="9" fill="#b91c1c">window.open()       -&gt; unblocked by default</text>
-              <text x="20" y="110" font-family="JetBrains Mono, monospace" font-size="9" fill="#b91c1c">dns-prefetch        -&gt; leaks outside connect-src</text>
-              <text x="20" y="128" font-family="JetBrains Mono, monospace" font-size="9" fill="#b91c1c">WebRTC STUN ICE     -&gt; outside CSP network dirs</text>
+          <figure class="diagram-card" aria-labelledby="arch-t4-title">
+            <div class="arch-head">
+              <span class="arch-kicker">Comparison</span>
+              <span id="arch-t4-title" class="arch-heading">Fragmented CSP Directives vs. Single RFC 9651 Chokepoint</span>
+            </div>
+            <div class="arch-origin-zone">
+              <div class="arch-outcomes arch-compare-2">
+                <section class="arch-node arch-node-deny" aria-label="CSP Level 3 directives">
+                  <span class="arch-status arch-status-deny">CSP Level 3</span>
+                  <h3 class="arch-node-title">Per-Resource Directives</h3>
+                  <ul class="arch-bullets">
+                    <li><code>fetch</code> / WS / Beacon -&gt; <code>connect-src</code></li>
+                    <li><code>&lt;img&gt;</code> / CSS <code>url()</code> -&gt; <code>img-src</code> / <code>style-src</code></li>
+                    <li><code>window.open()</code> -&gt; unblocked by default</li>
+                    <li><code>dns-prefetch</code> &amp; WebRTC STUN -&gt; outside CSP network directives</li>
+                  </ul>
+                </section>
 
-              <rect x="272" y="14" width="280" height="146" rx="6" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.5" />
-              <text x="412" y="34" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#1e3a8a">Connection-Allowlist (RFC 9651 Chokepoint)</text>
-              <text x="284" y="56" font-family="JetBrains Mono, monospace" font-size="9" fill="#1d4ed8">Connection-Allowlist: (response-origin);</text>
-              <text x="284" y="72" font-family="JetBrains Mono, monospace" font-size="9" fill="#1d4ed8">  report-to=ca-endpoint</text>
-              <text x="284" y="96" font-family="Inter, sans-serif" font-size="9.5" font-weight="600" fill="#14532d">Single evaluation prior to connection:</text>
-              <text x="284" y="114" font-family="JetBrains Mono, monospace" font-size="9" fill="#57534e">fetch · imgs · preloads · dns-prefetch ·</text>
-              <text x="284" y="130" font-family="JetBrains Mono, monospace" font-size="9" fill="#57534e">navigations · 302 redirects · WebRTC · WT</text>
-            </svg>
-          </div>
+                <section class="arch-node arch-node-broker" aria-label="Connection-Allowlist header">
+                  <span class="arch-node-tag">RFC 9651</span>
+                  <h3 class="arch-node-title"><code>Connection-Allowlist</code></h3>
+                  <code class="arch-code-pill">Connection-Allowlist: (response-origin); report-to=ca-endpoint</code>
+                  <ul class="arch-bullets">
+                    <li>Single pre-connection evaluation in Network Service</li>
+                    <li>Covers fetch, imgs, CSS, preloads, <code>dns-prefetch</code>, navigations, 302 redirects, and WebRTC</li>
+                  </ul>
+                </section>
+              </div>
+            </div>
+          </figure>
         </div>
       </div>
 
@@ -548,6 +602,14 @@
           </div>
 
           <div class="panel">
+            <h3>Mounted Policy Probe Frame (Tab 4)</h3>
+            <p class="lead">Mounted visibly inside Tab 4 so CSS <code>url()</code> probes render layout boxes and gesture <code>window.open()</code> buttons can be clicked directly.</p>
+            <div class="sandbox-viewport" id="allowlist-frame-mount">
+              <div class="muted-note">Click Run Policy Probe Frame above to mount <code>/sandbox/allowlist</code> visibly here.</div>
+            </div>
+          </div>
+
+          <div class="panel">
             <h2>CSP Level 3 vs. Connection-Allowlist Comparison</h2>
             <div class="table-wrap">
               <table>
@@ -602,7 +664,7 @@
 
         <aside class="inspector-pane" aria-label="Connection-Allowlist wire and code inspector">
           <h2>RFC 9651 Wire &amp; Reporting Inspector</h2>
-          <p class="inspector-sub">Exact headers built by <code>connectionAllowlistHeaders()</code> in <a class="inspector-link" href="https://github.com/PaulKinlan/agent-containment-lab/blob/main/src/headers.ts" target="_blank" rel="noopener">src/headers.ts</a>.</p>
+          <p class="inspector-sub">Exact headers built by <code>connectionAllowlistHeaders()</code> in <a class="inspector-link" href="https://github.com/PaulKinlan/agent-containment-lab/blob/main/src/headers.ts" target="_blank" rel="noopener noreferrer">src/headers.ts</a>.</p>
 
           <details class="wire-section" name="wire-ca" open>
             <summary>1. Generated Header (/api/inspect/allowlist)</summary>
@@ -767,7 +829,7 @@ const enclaveHeaders = {
   </main>
 
   <footer>
-    All canary tokens (<code>sk-synthetic-*</code>) are non-secret fixtures scoped per Session Run ID in ephemeral Cloudflare SQLite Durable Objects (auto-purged after 24h). <code>Connection-Allowlist</code> (<a href="https://chromestatus.com/feature/5175745573945344" target="_blank" rel="noopener">Chrome Status 5175745573945344</a>) ships enabled by default in Chrome 152+ (Chrome 148–151 Origin Trial builds require <code>chrome://flags/#connection-allowlist</code>; non-Chromium browsers currently ignore the header).
+    All canary tokens (<code>sk-synthetic-*</code>) are non-secret fixtures scoped per Session Run ID in ephemeral Cloudflare SQLite Durable Objects (auto-purged after 24h). <code>Connection-Allowlist</code> (<a href="https://chromestatus.com/feature/5175745573945344" target="_blank" rel="noopener noreferrer">Chrome Status 5175745573945344</a>) ships enabled by default in Chrome 152+ (Chrome 148–151 Origin Trial builds require <code>chrome://flags/#connection-allowlist</code>; non-Chromium browsers currently ignore the header).
   </footer>
 
   <script type="module" src="/app.js"></script>

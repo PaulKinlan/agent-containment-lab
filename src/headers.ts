@@ -245,7 +245,7 @@ export function sealedEnclaveHeaders(
     "media-src 'none'",
     "object-src 'none'",
     "frame-src 'none'",
-    "worker-src 'self' blob:",
+    "worker-src blob:",
     "form-action 'none'",
     "base-uri 'none'",
     FRAME_ANCESTORS_DIRECTIVE,
